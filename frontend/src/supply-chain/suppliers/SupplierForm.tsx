@@ -17,7 +17,9 @@
 //
 // On save (edit mode):
 //   PATCH /api/suppliers/{id} → party fields
-//   If primary account exists: PATCH /api/suppliers/accounts/{id}
+//   If primary account exists: PATCH /api/suppliers/accounts/{id}, with
+//     is_active when the Active switch changed (2026-12-04: an inactive account
+//     could not be switched back on from anywhere in the dashboard)
 //   If no account yet: POST /api/suppliers/{id}/accounts (if filled)
 //   If primary contact exists: PATCH /api/suppliers/contacts/{id}
 //   If no contact yet: POST /api/suppliers/{id}/contacts (if name filled)
@@ -29,6 +31,7 @@ import {
   SupplierRole, OrderingMethod, ContactRole,
   SUPPLIER_ROLE_LABELS, ORDERING_METHOD_LABELS, CONTACT_ROLE_LABELS,
 } from './supplierTypes'
+import { ActiveSwitch } from './AccountFormModal'
 import {
   createSupplier, updateSupplier,
   createSupplierAccount, updateSupplierAccount,
@@ -73,6 +76,7 @@ interface AccountFields {
   currency: string
   min_order_amount: string
   notes: string
+  is_active: boolean
 }
 
 interface ContactFields {
@@ -184,7 +188,11 @@ const SupplierForm: React.FC<Props> = ({
   const [isVisible, setIsVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [openSection, setOpenSection] = useState<'party' | 'account' | 'contact'>('party')
+  // An inactive primary account opens on its own section, so the notice and
+  // the Active switch are the first thing seen.
+  const [openSection, setOpenSection] = useState<'party' | 'account' | 'contact'>(
+    mode === 'edit' && primaryAccount && !primaryAccount.is_active ? 'account' : 'party',
+  )
   const contentRef = useRef<HTMLDivElement>(null)
 
   // Parent search for imprint linking
@@ -220,6 +228,7 @@ const SupplierForm: React.FC<Props> = ({
     currency:          primaryAccount?.currency          ?? 'USD',
     min_order_amount:  primaryAccount?.min_order_amount  != null ? String(primaryAccount.min_order_amount) : '',
     notes:             primaryAccount?.notes             ?? '',
+    is_active:         primaryAccount?.is_active         ?? true,
   })
 
   const [contactFields, setContactFields] = useState<ContactFields>({
@@ -325,7 +334,10 @@ const SupplierForm: React.FC<Props> = ({
         }
 
         if (mode === 'edit' && primaryAccount) {
-          await updateSupplierAccount(primaryAccount.id, accountPayload)
+          await updateSupplierAccount(primaryAccount.id, {
+            ...accountPayload,
+            ...(accountFields.is_active !== primaryAccount.is_active ? { is_active: accountFields.is_active } : {}),
+          })
         } else {
           await createSupplierAccount(partyId, accountPayload)
         }
@@ -599,9 +611,23 @@ const SupplierForm: React.FC<Props> = ({
 
             {openSection === 'account' && (
               <div className="space-y-4 px-1">
+                {mode === 'edit' && primaryAccount && !primaryAccount.is_active && (
+                  <div className="px-3 py-2 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 text-sm text-amber-900 dark:text-amber-100">
+                    {a.is_active
+                      ? 'This account is inactive. It will be reactivated when you save.'
+                      : 'This account is inactive: titles can’t be ordered through it.'}
+                  </div>
+                )}
+
                 <p className="text-xs text-gray-400 dark:text-gray-500">
                   The account is where purchase orders are sent. At least a label is recommended.
+                  {mode === 'edit' && ' Other accounts are edited from the supplier’s full profile.'}
                 </p>
+
+                {mode === 'edit' && primaryAccount && (
+                  <ActiveSwitch value={a.is_active} onChange={v => setA({ is_active: v })}
+                    hint={primaryAccount.is_active && !a.is_active ? 'Titles on this account stop being orderable when you save.' : null} />
+                )}
 
                 <div>
                   <Label>Account label</Label>

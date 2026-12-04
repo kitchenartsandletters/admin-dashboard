@@ -100,6 +100,32 @@ supplier's name, while IPG's stored `shopify_vendor_codes` is
 as-is? The editor shows them as sent, but the supplier map reloads after an
 apply instead of using `codes_after`, because of this.
 
+### 15. Account PATCH can't clear a field (2026-12-04)
+
+`PATCH /api/suppliers/accounts/{id}` keeps only non-null fields
+(`{k: v ... if v is not None}`), so once an account has notes, an email, a
+URL, a ship-from address, freight terms or a minimum order, the dashboard
+can change it but never empty it. The account editor refuses an emptied field
+with a plain message instead of appearing to save. The same rule is on
+`PATCH /api/suppliers/{id}` and contacts. Could PATCH honour an explicit
+`null` (e.g. `model_dump(exclude_unset=True)`)?
+
+### 16. Account changes aren't logged (2026-12-04)
+
+Reactivate, deactivate, make primary and account edits send the actor
+headers, but the account endpoints don't read them, and nothing is written to
+`supplier_party_changes`. Deactivating an account strands its titles, so it
+seems worth a change row (who, when, `is_active` / `is_primary` before and
+after).
+
+### 17. "One primary at a time": the backend already does it
+
+The 2026-12-04 handoff said the backend doesn't clear the previous primary.
+`supplier_routes.update_account` and `create_account` (main, 2026-12-04) both
+set `is_primary = false` on the supplier's other accounts when `is_primary` is
+true. The dashboard also sends `is_primary: false` to the previous primary,
+which is harmless. Please confirm which is current, so the docs agree.
+
 ## Notes for the backend chat (no action needed)
 
 - **Not verified live.** The phase-2 screens were built against
