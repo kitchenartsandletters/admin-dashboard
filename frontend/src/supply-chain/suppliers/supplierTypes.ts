@@ -151,6 +151,15 @@ export interface SupplierAccountCreate {
   notes?: string
 }
 
+/**
+ * PATCH /api/suppliers/accounts/{id}. The backend drops null / absent fields,
+ * so a field can be changed but not cleared. is_primary: true also clears
+ * is_primary on the supplier's other accounts (server side).
+ */
+export type SupplierAccountUpdate = Partial<Omit<SupplierAccountCreate, 'party_id'>> & {
+  is_active?: boolean
+}
+
 // ---------------------------------------------------------------------------
 // Contact
 // ---------------------------------------------------------------------------

@@ -272,6 +272,7 @@ export default function SupplierService() {
           onOpenSupplier={openProfile}
           onEdit={profileDetail ? () => setFormMode('edit') : undefined}
           onNewPO={profileDetail ? () => setShowPOBuilder(true) : undefined}
+          onAccountsChanged={() => { void handleFormSaved(profileId) }}
         />
       ) : (
       <div className="p-4 sm:p-6 space-y-6 bg-white dark:bg-gray-950 min-h-screen">

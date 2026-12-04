@@ -3,7 +3,7 @@
 
 import type {
   SupplierParty, SupplierPartyCreate,
-  SupplierAccount, SupplierAccountCreate,
+  SupplierAccount, SupplierAccountCreate, SupplierAccountUpdate,
   SupplierContact, SupplierContactCreate,
   SupplierProduct, SupplierDetail,
 } from '../supply-chain/suppliers/supplierTypes'
@@ -235,7 +235,7 @@ export async function fetchSuppliersForInventoryItem(inventoryItemId: string): P
 export async function createSupplierAccount(partyId: string, body: Omit<SupplierAccountCreate, 'party_id'>): Promise<SupplierAccount> {
   return sc(`/api/suppliers/${partyId}/accounts`, { method: 'POST', body: JSON.stringify({ ...body, party_id: partyId }) })
 }
-export async function updateSupplierAccount(accountId: string, body: Partial<SupplierAccountCreate>): Promise<SupplierAccount> {
+export async function updateSupplierAccount(accountId: string, body: SupplierAccountUpdate): Promise<SupplierAccount> {
   return sc(`/api/suppliers/accounts/${accountId}`, { method: 'PATCH', body: JSON.stringify(body) })
 }
 export async function deactivateSupplierAccount(accountId: string): Promise<void> { return sc(`/api/suppliers/accounts/${accountId}`, { method: 'DELETE' }) }

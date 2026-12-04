@@ -18,6 +18,9 @@ import {
 } from '../../api/vendorManagementApi'
 import { roleLabel, ORDERING_METHOD_LABELS, type OrderingMethod } from './supplierTypes'
 import VendorCodeEditor from './VendorCodeEditor'
+import AccountFormModal from './AccountFormModal'
+import ModalShell from '../../components/ModalShell'
+import { deactivateSupplierAccount, updateSupplierAccount } from '../../api/supplyChainApi'
 import { ChainPanels, ProblemList, SectionTitle, count, fmtDate, fmtDateTime, n, statusLabel } from './vendorUi'
 
 interface Props {
@@ -28,12 +31,19 @@ interface Props {
   onOpenSupplier: (partyId: string) => void
   onEdit?: () => void
   onNewPO?: () => void
+  /**
+   * After an account is added, edited, reactivated, deactivated or made
+   * primary. The parent refreshes what it holds (the supplier detail the Edit
+   * form and PO builder use) and bumps refreshKey; without it the profile
+   * reloads itself.
+   */
+  onAccountsChanged?: () => void
 }
 
 const card = 'rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4'
 const subLabel = 'text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500'
 
-export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, onOpenSupplier, onEdit, onNewPO }: Props) {
+export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, onOpenSupplier, onEdit, onNewPO, onAccountsChanged }: Props) {
   const [profile, setProfile] = useState<SupplierProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -42,6 +52,44 @@ export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, o
   const [reloadTick, setReloadTick] = useState(0)
 
   const reload = useCallback(() => setReloadTick(t => t + 1), [])
+
+  // Accounts (2026-12-04): any account can be edited, reactivated,
+  // deactivated or made primary, and accounts can be added.
+  const [accountModal, setAccountModal] = useState<{ accountId?: string } | null>(null)
+  const [deactivating, setDeactivating] = useState<ProfileAccount | null>(null)
+  const [accountBusy, setAccountBusy] = useState<string | null>(null)
+  const [accountError, setAccountError] = useState<string | null>(null)
+
+  const accountsChanged = useCallback(() => {
+    if (onAccountsChanged) onAccountsChanged(); else reload()
+  }, [onAccountsChanged, reload])
+
+  const runAccount = async (accountId: string, work: () => Promise<unknown>) => {
+    setAccountBusy(accountId)
+    setAccountError(null)
+    try {
+      await work()
+    } catch (e) {
+      setAccountError(errorText(e, 'The account change failed'))
+    } finally {
+      setAccountBusy(null)
+      accountsChanged()
+    }
+  }
+
+  const reactivate = (a: ProfileAccount) =>
+    runAccount(a.account_id, () => updateSupplierAccount(a.account_id, { is_active: true }))
+
+  // One primary at a time. The backend already clears the others when one is
+  // set (supplier_routes.update_account); clearing the previous primary here
+  // as well keeps that true even if the server rule changes.
+  const makePrimary = (a: ProfileAccount, all: ProfileAccount[]) =>
+    runAccount(a.account_id, async () => {
+      await updateSupplierAccount(a.account_id, { is_primary: true })
+      for (const prev of all.filter(x => x.is_primary && x.account_id !== a.account_id)) {
+        await updateSupplierAccount(prev.account_id, { is_primary: false })
+      }
+    })
 
   useEffect(() => {
     let live = true
@@ -154,12 +202,28 @@ export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, o
 
       {/* Accounts */}
       <section className={card}>
-        <SectionTitle>Accounts</SectionTitle>
+        <SectionTitle right={!party.is_deprecated && (
+          <button type="button" onClick={() => setAccountModal({})}
+            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+            + Add account
+          </button>
+        )}>Accounts</SectionTitle>
+        {accountError && (
+          <p role="alert" className="mb-2 px-3 py-2 rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 text-sm text-red-800 dark:text-red-200">{accountError}</p>
+        )}
         {profile.accounts.length === 0 ? (
-          <p className="text-sm text-gray-500 dark:text-gray-400">No accounts.</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400">No accounts. Titles can’t be ordered from this supplier until it has an active one.</p>
         ) : (
           <div className="space-y-3">
-            {profile.accounts.map(a => <AccountRow key={a.account_id} a={a} onOpen={onOpenSupplier} />)}
+            {profile.accounts.map(a => (
+              <AccountRow key={a.account_id} a={a} onOpen={onOpenSupplier}
+                busy={accountBusy === a.account_id}
+                disabled={accountBusy !== null}
+                onEdit={() => setAccountModal({ accountId: a.account_id })}
+                onReactivate={() => reactivate(a)}
+                onDeactivate={() => setDeactivating(a)}
+                onMakePrimary={() => makePrimary(a, profile.accounts)} />
+            ))}
           </div>
         )}
         <p className="text-xs text-gray-500 dark:text-gray-400 mt-3">
@@ -321,6 +385,31 @@ export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, o
         </div>
       </section>
 
+      {accountModal && (
+        <AccountFormModal
+          partyId={party.id}
+          partyName={party.name}
+          accountId={accountModal.accountId}
+          hasActivePrimary={profile.accounts.some(a => a.is_primary && a.is_active)}
+          onClose={() => setAccountModal(null)}
+          onSaved={accountsChanged}
+        />
+      )}
+
+      {deactivating && (
+        <DeactivateAccount
+          a={deactivating}
+          partyName={party.name}
+          onlyActive={profile.accounts.filter(x => x.is_active).length === 1}
+          onCancel={() => setDeactivating(null)}
+          onConfirm={() => {
+            const a = deactivating
+            setDeactivating(null)
+            runAccount(a.account_id, () => deactivateSupplierAccount(a.account_id))
+          }}
+        />
+      )}
+
       {editingCodes && (
         <VendorCodeEditor
           partyId={party.id}
@@ -380,12 +469,39 @@ function CountList({ entries }: { entries: [string, number][] }) {
   )
 }
 
-function AccountRow({ a, onOpen }: { a: ProfileAccount; onOpen: (id: string) => void }) {
+function AccountRow({ a, onOpen, busy, disabled, onEdit, onReactivate, onDeactivate, onMakePrimary }: {
+  a: ProfileAccount
+  onOpen: (id: string) => void
+  busy: boolean
+  disabled: boolean
+  onEdit: () => void
+  onReactivate: () => void
+  onDeactivate: () => void
+  onMakePrimary: () => void
+}) {
   const method = a.ordering_method
     ? (ORDERING_METHOD_LABELS as Record<string, string>)[a.ordering_method as OrderingMethod] ?? a.ordering_method
     : null
+  const btn = 'text-xs font-semibold hover:underline disabled:opacity-40 disabled:no-underline'
   return (
-    <div className={`rounded-md border px-3 py-2.5 ${a.is_active ? 'border-gray-200 dark:border-gray-800' : 'border-dashed border-gray-300 dark:border-gray-700 opacity-75'}`}>
+    <div className={`rounded-md border px-3 py-2.5 ${a.is_active ? 'border-gray-200 dark:border-gray-800' : 'border-dashed border-gray-300 dark:border-gray-700'}`}>
+      {!a.is_active && (
+        <p className="mb-1.5 text-xs text-amber-800 dark:text-amber-200">
+          Inactive: {a.titles > 0 ? `its ${count(a.titles, 'title')} can’t be ordered through it.` : 'titles can’t be ordered through it.'}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1.5">
+        <button type="button" onClick={onEdit} disabled={disabled} className={`${btn} text-blue-600 dark:text-blue-400`}>Edit</button>
+        {a.is_active && !a.is_primary && (
+          <button type="button" onClick={onMakePrimary} disabled={disabled} className={`${btn} text-blue-600 dark:text-blue-400`}>Make primary</button>
+        )}
+        {a.is_active ? (
+          <button type="button" onClick={onDeactivate} disabled={disabled} className={`${btn} text-red-600 dark:text-red-400`}>Deactivate</button>
+        ) : (
+          <button type="button" onClick={onReactivate} disabled={disabled} className={`${btn} text-green-700 dark:text-green-400`}>Reactivate</button>
+        )}
+        {busy && <span className="text-xs text-gray-400">Saving…</span>}
+      </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <p className="font-semibold text-sm text-gray-900 dark:text-gray-100">{a.label}</p>
         {a.account_number && <span className="font-mono text-xs text-gray-500 dark:text-gray-400">#{a.account_number}</span>}
@@ -517,4 +633,41 @@ const SOURCE_LABELS: Record<string, string> = {
 function sourceLabel(s: string | null): string | null {
   if (!s) return null
   return SOURCE_LABELS[s] ?? s.replace(/[_:]/g, ' ')
+}
+
+function DeactivateAccount({ a, partyName, onlyActive, onCancel, onConfirm }: {
+  a: ProfileAccount
+  partyName: string
+  onlyActive: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  return (
+    <ModalShell title="Deactivate account?" subtitle={partyName} size="sm" onClose={onCancel}
+      footer={({ requestClose }) => (
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={requestClose} className="px-4 py-2 rounded-md text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800">
+            Cancel
+          </button>
+          <button type="button" onClick={onConfirm} className="px-4 py-2 rounded-md bg-red-600 hover:bg-red-700 text-white text-sm font-semibold">
+            Deactivate
+          </button>
+        </div>
+      )}>
+      <div className="space-y-2 text-sm text-gray-700 dark:text-gray-200">
+        <p className="font-semibold text-gray-900 dark:text-gray-100">
+          {a.label}{a.account_number && <span className="font-mono font-normal text-gray-500"> #{a.account_number}</span>}
+        </p>
+        <p>
+          {a.titles > 0
+            ? <><strong>{count(a.titles, 'title')}</strong> on this account stop being orderable until it’s active again.</>
+            : 'No titles are on this account.'}
+        </p>
+        {onlyActive && <p className="text-red-700 dark:text-red-300">It’s the only active account, so nothing can be ordered from {partyName}.</p>}
+        {a.is_primary && !onlyActive && <p>It’s the primary account: make another account primary afterwards.</p>}
+        {a.purchase_orders.open > 0 && <p>{count(a.purchase_orders.open, 'open PO')} on this account {a.purchase_orders.open === 1 ? 'is' : 'are'} not changed.</p>}
+        <p className="text-xs text-gray-500 dark:text-gray-400">You can reactivate it later from this list.</p>
+      </div>
+    </ModalShell>
+  )
 }
