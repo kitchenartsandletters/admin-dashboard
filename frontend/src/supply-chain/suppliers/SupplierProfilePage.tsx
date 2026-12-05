@@ -18,7 +18,7 @@ import {
 } from '../../api/vendorManagementApi'
 import { roleLabel, ORDERING_METHOD_LABELS, type OrderingMethod } from './supplierTypes'
 import VendorCodeEditor from './VendorCodeEditor'
-import AccountFormModal from './AccountFormModal'
+import AccountFormModal, { ACCOUNT_FIELD_LABELS } from './AccountFormModal'
 import ModalShell from '../../components/ModalShell'
 import { deactivateSupplierAccount, updateSupplierAccount } from '../../api/supplyChainApi'
 import { ChainPanels, ProblemList, SectionTitle, count, fmtDate, fmtDateTime, n, statusLabel } from './vendorUi'
@@ -80,16 +80,11 @@ export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, o
   const reactivate = (a: ProfileAccount) =>
     runAccount(a.account_id, () => updateSupplierAccount(a.account_id, { is_active: true }))
 
-  // One primary at a time. The backend already clears the others when one is
-  // set (supplier_routes.update_account); clearing the previous primary here
-  // as well keeps that true even if the server rule changes.
-  const makePrimary = (a: ProfileAccount, all: ProfileAccount[]) =>
-    runAccount(a.account_id, async () => {
-      await updateSupplierAccount(a.account_id, { is_primary: true })
-      for (const prev of all.filter(x => x.is_primary && x.account_id !== a.account_id)) {
-        await updateSupplierAccount(prev.account_id, { is_primary: false })
-      }
-    })
+  // One primary at a time: the backend clears is_primary on the supplier's
+  // other accounts when one is set (supplier_routes.update_account; confirmed
+  // by the backend 2026-12-05).
+  const makePrimary = (a: ProfileAccount) =>
+    runAccount(a.account_id, () => updateSupplierAccount(a.account_id, { is_primary: true }))
 
   useEffect(() => {
     let live = true
@@ -222,7 +217,7 @@ export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, o
                 onEdit={() => setAccountModal({ accountId: a.account_id })}
                 onReactivate={() => reactivate(a)}
                 onDeactivate={() => setDeactivating(a)}
-                onMakePrimary={() => makePrimary(a, profile.accounts)} />
+                onMakePrimary={() => makePrimary(a)} />
             ))}
           </div>
         )}
@@ -345,7 +340,9 @@ export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, o
                 <li key={`${c.changed_at}-${i}`} className="py-1.5">
                   <p className="text-gray-900 dark:text-gray-100">
                     <span className="font-medium">{changeLabel(c.change_type)}</span>
-                    {changeDetail(c.old_value, c.new_value)}
+                    {c.change_type === 'account_changed'
+                      ? accountChangeDetail(c.old_value, c.new_value)
+                      : changeDetail(c.old_value, c.new_value)}
                   </p>
                   <p className="text-[11px] text-gray-500 dark:text-gray-400">
                     {fmtDateTime(c.changed_at)}{c.changed_by && ` · ${c.changed_by}`}{c.reason && ` · ${c.reason}`}
@@ -602,6 +599,7 @@ const CHANGE_LABELS: Record<string, string> = {
   deprecated: 'Deprecated',
   relationship_changed: 'Relationship changed',
   notes_changed: 'Notes changed',
+  account_changed: 'Account changed',
 }
 
 function changeLabel(t: string): string {
@@ -622,6 +620,39 @@ function changeDetail(oldV: unknown, newV: unknown): string {
   const nv = short(newV)
   if (o == null && nv == null) return ''
   return `: ${o ?? '—'} → ${nv ?? '—'}`
+}
+
+const ACCOUNT_CHANGE_FIELDS: Record<string, string> = {
+  ...ACCOUNT_FIELD_LABELS,
+  is_active: 'Active',
+  is_primary: 'Primary',
+  currency: 'Currency',
+}
+
+function accountValue(k: string, v: unknown): string {
+  if (typeof v === 'boolean') return v ? 'yes' : 'no'
+  if (k === 'ordering_method' && typeof v === 'string') return ORDERING_METHOD_LABELS[v as OrderingMethod] ?? v
+  return short(v) ?? '—'
+}
+
+/**
+ * An "account_changed" row (supply-chain-service migration 073): old_value and
+ * new_value hold account_id, label and the changed fields before and after;
+ * new_value.action is created | edited | reactivated | deactivated.
+ */
+export function accountChangeDetail(oldV: unknown, newV: unknown): string {
+  const n = (newV && typeof newV === 'object' ? newV : {}) as Record<string, unknown>
+  const o = (oldV && typeof oldV === 'object' ? oldV : {}) as Record<string, unknown>
+  const label = typeof n.label === 'string' && n.label ? `“${n.label}”` : 'account'
+  const action = typeof n.action === 'string' ? n.action : 'edited'
+  if (action !== 'edited') return `: ${label} ${action}`
+  const keys = Object.keys(n).filter(k => !['account_id', 'action', 'label'].includes(k))
+  if ('label' in o && o.label !== n.label) keys.unshift('label')
+  if (keys.length === 1 && keys[0] === 'is_primary') {
+    return `: ${label} ${n.is_primary ? 'made primary' : 'no longer primary'}`
+  }
+  const parts = keys.map(k => `${ACCOUNT_CHANGE_FIELDS[k] ?? k.replace(/_/g, ' ')} ${accountValue(k, o[k])} → ${accountValue(k, n[k])}`)
+  return `: ${label} edited${parts.length ? ` · ${parts.join('; ')}` : ''}`
 }
 
 const SOURCE_LABELS: Record<string, string> = {

@@ -100,32 +100,6 @@ supplier's name, while IPG's stored `shopify_vendor_codes` is
 as-is? The editor shows them as sent, but the supplier map reloads after an
 apply instead of using `codes_after`, because of this.
 
-### 15. Account PATCH can't clear a field (2026-12-04)
-
-`PATCH /api/suppliers/accounts/{id}` keeps only non-null fields
-(`{k: v ... if v is not None}`), so once an account has notes, an email, a
-URL, a ship-from address, freight terms or a minimum order, the dashboard
-can change it but never empty it. The account editor refuses an emptied field
-with a plain message instead of appearing to save. The same rule is on
-`PATCH /api/suppliers/{id}` and contacts. Could PATCH honour an explicit
-`null` (e.g. `model_dump(exclude_unset=True)`)?
-
-### 16. Account changes aren't logged (2026-12-04)
-
-Reactivate, deactivate, make primary and account edits send the actor
-headers, but the account endpoints don't read them, and nothing is written to
-`supplier_party_changes`. Deactivating an account strands its titles, so it
-seems worth a change row (who, when, `is_active` / `is_primary` before and
-after).
-
-### 17. "One primary at a time": the backend already does it
-
-The 2026-12-04 handoff said the backend doesn't clear the previous primary.
-`supplier_routes.update_account` and `create_account` (main, 2026-12-04) both
-set `is_primary = false` on the supplier's other accounts when `is_primary` is
-true. The dashboard also sends `is_primary: false` to the previous primary,
-which is harmless. Please confirm which is current, so the docs agree.
-
 ## Notes for the backend chat (no action needed)
 
 - **Not verified live.** The phase-2 screens were built against
@@ -183,6 +157,33 @@ Vendor-setup asks 5–8 were answered on 2026-11-13. The fixes shipped in
 supply-chain-service#122 (merged), with migration 068 live. The contract is
 `docs/VENDOR_MANAGEMENT.md` §4.3, "Changes after the first live use". The
 dashboard follow-up is admin-dashboard `feat/vendor-setup-followups-nov13`.
+
+### 15. Account PATCH couldn't clear a field — fixed (073)
+
+`PATCH /api/suppliers/{id}`, `/accounts/{id}` and `/contacts/{id}` now clear a
+field sent as `null`; a field left out is unchanged. Clearable: accounts
+`account_number`, `ordering_method`, `ordering_email`, `ordering_url`,
+`ship_from_address`, `freight_terms`, `min_order_amount`, `location_id`,
+`notes`; contacts `account_id`, `title`, `email`, `phone`, `role`, `notes`;
+supplier `legal_name`, `country`, `website`, `notes`, `payment_terms`,
+`discount_pct`. Any other null is 422 `field_not_clearable`. `parent_id` can't
+be cleared by PATCH (returns depend on it; use the supplier map's `/parent`).
+The dashboard sends null when a field that had a value is emptied, and the
+supplier form refuses removing a parent with a pointer to the supplier map.
+
+### 16. Account changes weren't logged — fixed (073)
+
+Account create, edit, reactivate and deactivate write a
+`supplier_party_changes` row, `change_type = "account_changed"`. `old_value`
+and `new_value` hold `account_id`, `label` and the changed fields;
+`new_value.action` is `created | edited | reactivated | deactivated`.
+`changed_by` is the staff name, else the actor email. A no-op edit writes
+nothing. The profile's Recent changes shows these as "Account changed".
+
+### 17. One primary at a time — the backend does it
+
+Confirmed: `create_account` and `update_account` clear the previous primary.
+The dashboard no longer sends its own `is_primary: false`.
 
 ### 5. Preview blockers carried no `message` — fixed (#122)
 

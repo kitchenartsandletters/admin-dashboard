@@ -23,6 +23,9 @@
 //   If no account yet: POST /api/suppliers/{id}/accounts (if filled)
 //   If primary contact exists: PATCH /api/suppliers/contacts/{id}
 //   If no contact yet: POST /api/suppliers/{id}/contacts (if name filled)
+//   A field the user emptied is sent as null, which clears it (migration 073).
+//   parent_id can't be cleared by PATCH (returns depend on it): removing the
+//   parent here is refused with a pointer to the supplier map.
 
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -30,6 +33,7 @@ import {
   SupplierParty, SupplierAccount, SupplierContact,
   SupplierRole, OrderingMethod, ContactRole,
   SUPPLIER_ROLE_LABELS, ORDERING_METHOD_LABELS, CONTACT_ROLE_LABELS,
+  patchText,
 } from './supplierTypes'
 import { ActiveSwitch } from './AccountFormModal'
 import {
@@ -275,6 +279,11 @@ const SupplierForm: React.FC<Props> = ({
       return
     }
 
+    if (mode === 'edit' && party?.parent_id && !partyFields.parent_id) {
+      setError('The parent can’t be removed here, because returns depend on it. Change it on the supplier map, or pick a parent again.')
+      return
+    }
+
     setBusy(true)
     setError(null)
 
@@ -307,6 +316,11 @@ const SupplierForm: React.FC<Props> = ({
         partyId = party!.id
         await updateSupplier(partyId, {
           ...partyPayload,
+          legal_name:    patchText(partyFields.legal_name, party!.legal_name),
+          country:       patchText(partyFields.country, party!.country),
+          website:       patchText(partyFields.website, party!.website),
+          notes:         patchText(partyFields.notes, party!.notes),
+          payment_terms: patchText(partyFields.payment_terms, party!.payment_terms),
           is_active: partyFields.is_active,
         })
       }
@@ -316,7 +330,7 @@ const SupplierForm: React.FC<Props> = ({
         accountFields.account_number.trim() ||
         accountFields.ordering_email.trim()
 
-      if (accountHasContent) {
+      if (accountHasContent || (mode === 'edit' && primaryAccount)) {
         const accountPayload = {
           label:             accountFields.label.trim() || partyFields.name.trim(),
           account_number:    accountFields.account_number.trim()    || undefined,
@@ -334,8 +348,19 @@ const SupplierForm: React.FC<Props> = ({
         }
 
         if (mode === 'edit' && primaryAccount) {
-          await updateSupplierAccount(primaryAccount.id, {
+          const pa = primaryAccount
+          await updateSupplierAccount(pa.id, {
             ...accountPayload,
+            account_number:    patchText(accountFields.account_number, pa.account_number),
+            ordering_method:   accountFields.ordering_method ? accountFields.ordering_method as OrderingMethod
+                                 : pa.ordering_method ? null : undefined,
+            ordering_email:    patchText(accountFields.ordering_email, pa.ordering_email),
+            ordering_url:      patchText(accountFields.ordering_url, pa.ordering_url),
+            ship_from_address: patchText(accountFields.ship_from_address, pa.ship_from_address),
+            freight_terms:     patchText(accountFields.freight_terms, pa.freight_terms),
+            min_order_amount:  accountFields.min_order_amount !== '' ? parseFloat(accountFields.min_order_amount)
+                                 : pa.min_order_amount != null ? null : undefined,
+            notes:             patchText(accountFields.notes, pa.notes),
             ...(accountFields.is_active !== primaryAccount.is_active ? { is_active: accountFields.is_active } : {}),
           })
         } else {
@@ -356,7 +381,15 @@ const SupplierForm: React.FC<Props> = ({
         }
 
         if (mode === 'edit' && primaryContact) {
-          await updateSupplierContact(primaryContact.id, contactPayload)
+          const pc = primaryContact
+          await updateSupplierContact(pc.id, {
+            ...contactPayload,
+            title: patchText(contactFields.title, pc.title),
+            role:  contactFields.role ? contactFields.role as ContactRole : pc.role ? null : undefined,
+            email: patchText(contactFields.email, pc.email),
+            phone: patchText(contactFields.phone, pc.phone),
+            notes: patchText(contactFields.notes, pc.notes),
+          })
         } else {
           await createSupplierContact(partyId, contactPayload)
         }

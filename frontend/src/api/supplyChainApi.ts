@@ -3,7 +3,7 @@
 
 import type {
   SupplierParty, SupplierPartyCreate,
-  SupplierAccount, SupplierAccountCreate, SupplierAccountUpdate,
+  SupplierAccount, SupplierAccountCreate, SupplierAccountUpdate, SupplierPartyUpdate, SupplierContactUpdate,
   SupplierContact, SupplierContactCreate,
   SupplierProduct, SupplierDetail,
 } from '../supply-chain/suppliers/supplierTypes'
@@ -228,7 +228,7 @@ export async function fetchSuppliers(opts: { activeOnly?: boolean; role?: string
 }
 export async function fetchSupplierDetail(partyId: string): Promise<SupplierDetail> { return sc(`/api/suppliers/${partyId}`) }
 export async function createSupplier(body: SupplierPartyCreate): Promise<SupplierParty> { return sc('/api/suppliers', { method: 'POST', body: JSON.stringify(body) }) }
-export async function updateSupplier(partyId: string, body: Partial<SupplierPartyCreate & { is_active: boolean }>): Promise<SupplierParty> { return sc(`/api/suppliers/${partyId}`, { method: 'PATCH', body: JSON.stringify(body) }) }
+export async function updateSupplier(partyId: string, body: SupplierPartyUpdate): Promise<SupplierParty> { return sc(`/api/suppliers/${partyId}`, { method: 'PATCH', body: JSON.stringify(body) }) }
 export async function deactivateSupplier(partyId: string): Promise<void> { return sc(`/api/suppliers/${partyId}`, { method: 'DELETE' }) }
 export async function fetchSupplierChildren(partyId: string): Promise<SupplierParty[]> { return sc(`/api/suppliers/${partyId}/children`) }
 export async function fetchSuppliersForInventoryItem(inventoryItemId: string): Promise<SupplierProduct[]> { return sc(`/api/suppliers/by-inventory-item/${encodeURIComponent(inventoryItemId)}`) }
@@ -245,7 +245,7 @@ export async function fetchAccountProducts(accountId: string, activeOnly = true)
 export async function createSupplierContact(partyId: string, body: Omit<SupplierContactCreate, 'party_id'>): Promise<SupplierContact> {
   return sc(`/api/suppliers/${partyId}/contacts`, { method: 'POST', body: JSON.stringify({ ...body, party_id: partyId }) })
 }
-export async function updateSupplierContact(contactId: string, body: Partial<SupplierContactCreate>): Promise<SupplierContact> {
+export async function updateSupplierContact(contactId: string, body: SupplierContactUpdate): Promise<SupplierContact> {
   return sc(`/api/suppliers/contacts/${contactId}`, { method: 'PATCH', body: JSON.stringify(body) })
 }
 export async function deleteSupplierContact(contactId: string): Promise<void> { return sc(`/api/suppliers/contacts/${contactId}`, { method: 'DELETE' }) }
