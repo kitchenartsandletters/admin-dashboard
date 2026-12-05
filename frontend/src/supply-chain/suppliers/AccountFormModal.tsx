@@ -6,10 +6,11 @@
 //   Edit  PATCH /api/suppliers/accounts/{id}         changed fields only, with
 //                                                    is_active from the switch
 //
-// Backend behaviour this works with (supplier_routes.py, 2026-12-04):
-//   - PATCH drops null / empty fields, so a field can be changed but not
-//     cleared. Clearing one is refused here with a plain message rather than
-//     appearing to save (backend ask).
+// Backend behaviour this works with (supplier_routes.py, migration 073):
+//   - PATCH leaves out-of-body fields unchanged and clears a field sent as
+//     null, so emptying a field sends null. The label can't be emptied.
+//   - Every create / edit / reactivate / deactivate writes an
+//     "account_changed" row to the supplier's recent changes.
 //   - is_primary: true clears is_primary on the supplier's other accounts.
 //     Primary is changed with the profile's "Make primary", not here, except
 //     when adding an account.
@@ -25,7 +26,7 @@ import {
 } from '../../api/supplyChainApi'
 import { errorText } from '../../api/vendorManagementApi'
 import {
-  ORDERING_METHOD_LABELS, type OrderingMethod, type SupplierAccount, type SupplierAccountUpdate,
+  ORDERING_METHOD_LABELS, patchText, type OrderingMethod, type SupplierAccount, type SupplierAccountUpdate,
 } from './supplierTypes'
 
 interface Props {
@@ -55,7 +56,8 @@ interface Fields {
 
 type TextKey = Exclude<keyof Fields, 'is_active' | 'is_primary' | 'ordering_method'>
 
-const TEXT_LABELS: Record<TextKey | 'ordering_method', string> = {
+/** Field names as staff see them; also used for account changes on the profile. */
+export const ACCOUNT_FIELD_LABELS: Record<TextKey | 'ordering_method', string> = {
   label: 'Account label',
   account_number: 'Account number',
   ordering_method: 'Ordering method',
@@ -137,26 +139,16 @@ export default function AccountFormModal({ partyId, partyName, accountId, hasAct
       } else if (original) {
         const before = fromAccount(original)
         const body: SupplierAccountUpdate = {}
-        const cleared: string[] = []
         const textKeys: TextKey[] = ['label', 'account_number', 'ordering_email', 'ordering_url', 'ship_from_address', 'freight_terms', 'notes']
         for (const k of textKeys) {
-          const now = f[k].trim()
-          if (now === before[k].trim()) continue
-          if (now === '') cleared.push(TEXT_LABELS[k])
-          else (body as Record<string, unknown>)[k] = now
+          if (f[k].trim() === before[k].trim()) continue
+          ;(body as Record<string, unknown>)[k] = k === 'label' ? f[k].trim() : patchText(f[k], before[k])
         }
         if (f.ordering_method !== before.ordering_method) {
-          if (f.ordering_method === '') cleared.push(TEXT_LABELS.ordering_method)
-          else body.ordering_method = f.ordering_method
+          body.ordering_method = f.ordering_method === '' ? null : f.ordering_method
         }
         if (min !== before.min_order_amount.trim()) {
-          if (min === '') cleared.push(TEXT_LABELS.min_order_amount)
-          else body.min_order_amount = Number(min)
-        }
-        if (cleared.length > 0) {
-          setError(`${cleared.join(', ')} can’t be emptied from the dashboard yet: the server keeps the old value. Put a value back, or leave it as it was.`)
-          setBusy(false)
-          return
+          body.min_order_amount = min === '' ? null : Number(min)
         }
         if (f.is_active !== before.is_active) body.is_active = f.is_active
         if (Object.keys(body).length > 0) await updateSupplierAccount(original.id, body)

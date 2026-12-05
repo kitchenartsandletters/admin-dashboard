@@ -151,13 +151,45 @@ export interface SupplierAccountCreate {
   notes?: string
 }
 
+/** Make the listed keys of T optional and nullable: null in a PATCH clears the field. */
+type Clearable<T, K extends keyof T> = Omit<T, K> & { [P in K]?: T[P] | null }
+
 /**
- * PATCH /api/suppliers/accounts/{id}. The backend drops null / absent fields,
- * so a field can be changed but not cleared. is_primary: true also clears
- * is_primary on the supplier's other accounts (server side).
+ * PATCH /api/suppliers/accounts/{id}. A field left out is unchanged; an
+ * explicit null clears it (supply-chain-service migration 073, 2026-12-04).
+ * Only these fields may be null; any other null is a 422 field_not_clearable.
+ * is_primary: true also clears is_primary on the supplier's other accounts
+ * (server side).
  */
-export type SupplierAccountUpdate = Partial<Omit<SupplierAccountCreate, 'party_id'>> & {
+export type SupplierAccountUpdate = Clearable<
+  Partial<Omit<SupplierAccountCreate, 'party_id'>>,
+  'account_number' | 'ordering_method' | 'ordering_email' | 'ordering_url' | 'ship_from_address'
+  | 'freight_terms' | 'min_order_amount' | 'notes'
+> & {
   is_active?: boolean
+}
+
+/** PATCH /api/suppliers/{id}. parent_id is not clearable here (returns depend on it). */
+export type SupplierPartyUpdate = Clearable<
+  Partial<SupplierPartyCreate & { is_active: boolean }>,
+  'legal_name' | 'country' | 'website' | 'notes' | 'payment_terms' | 'discount_pct'
+>
+
+/** PATCH /api/suppliers/contacts/{id}. */
+export type SupplierContactUpdate = Clearable<
+  Partial<Omit<SupplierContactCreate, 'party_id'>>,
+  'account_id' | 'title' | 'email' | 'phone' | 'role' | 'notes'
+>
+
+/**
+ * The PATCH value for a clearable text field in an edit form: the new text,
+ * null when the user emptied a field that had a value (the server clears it),
+ * or undefined when it was empty and still is (left out, unchanged).
+ */
+export function patchText(now: string, before: string | null | undefined): string | null | undefined {
+  const v = now.trim()
+  if (v !== '') return v
+  return before != null && String(before).trim() !== '' ? null : undefined
 }
 
 // ---------------------------------------------------------------------------
