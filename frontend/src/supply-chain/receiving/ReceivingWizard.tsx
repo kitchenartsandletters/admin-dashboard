@@ -296,9 +296,13 @@ function LineStockPriceContext({ line }: { line: WizardLine }) {
             </strong>{' '}
             Set {waiting === 1 ? 'it' : 'them'} aside for shipping.
           </p>
-          {line.quantity_received > 0 && line.quantity_received < waiting && (
+          {/* Shown from the start, before a quantity is entered, and updated as
+              the receiver types (Gil, 2026-12-05). Gone once enough are received. */}
+          {line.quantity_received < waiting && (
             <p className="text-[11px] text-amber-800 dark:text-amber-200 mt-0.5">
-              Only {line.quantity_received} of these {waiting} orders can be filled from this shipment.
+              {line.quantity_received <= 0
+                ? `No copies entered yet, so none of these ${waiting} orders can be filled from this shipment.`
+                : `Only ${line.quantity_received} of these ${waiting} orders can be filled from this shipment.`}
             </p>
           )}
         </div>
