@@ -64,6 +64,9 @@ export default function ReturnDraft() {
   const [addResults, setAddResults] = useState<ReturnsWorksheetRow[]>([]);
   const [addSearching, setAddSearching] = useState(false);
   const [snapshotAsOf, setSnapshotAsOf] = useState<string | null>(null);
+  // Catch-all wholesaler (Ingram Content Group): add-title searches the whole
+  // catalogue rather than one publisher's list.
+  const [anyTitle, setAnyTitle] = useState(false);
 
   // Shipping (confirmed onwards)
   const [carrier, setCarrier] = useState('');
@@ -91,13 +94,23 @@ export default function ReturnDraft() {
       const st = detail.return.status;
       let byId = new Map<string, ReturnsWorksheetRow>();
       if (st === 'draft' || st === 'picking') {
-        // In-stock rows only here: this list exists to attach live on_hand to the
-        // lines already on the return. The add-title search is served separately
-        // (see the effect below) because a big publisher's full catalogue runs to
-        // thousands of rows — PRH alone is ~3,300 — and cannot be loaded up front.
-        const ws = await fetchReturnsWorksheet(detail.return.supplier_party_id, { limit: 1000 });
-        setSnapshotAsOf(ws.snapshot_as_of ?? null);
-        byId = new Map(ws.rows.map(r => [r.inventory_item_id, r]));
+        // In-stock rows only here: this lookup exists to attach live on_hand to
+        // the lines already on the return. It asks for those lines by id, in
+        // chunks, rather than loading the publisher's first 1,000 rows: a big
+        // publisher's list runs to thousands (PRH ~3,300), and the catch-all
+        // wholesaler's is the whole catalogue, so a line further down would
+        // otherwise read 0 on hand. The add-title search is served separately.
+        const pid = detail.return.supplier_party_id;
+        const ids = detail.lines.map(l => l.inventory_item_id).filter(Boolean);
+        const CHUNK = 100;
+        const chunks: string[][] = [];
+        for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
+        const responses = chunks.length
+          ? await Promise.all(chunks.map(c => fetchReturnsWorksheet(pid, { inventoryItemIds: c, limit: c.length })))
+          : [await fetchReturnsWorksheet(pid, { limit: 1 })];
+        setSnapshotAsOf(responses[0]?.snapshot_as_of ?? null);
+        setAnyTitle(!!responses[0]?.publisher?.any_title);
+        byId = new Map(responses.flatMap(ws => ws.rows).map(r => [r.inventory_item_id, r]));
       }
       setLines(detail.lines.map(l => {
         const w = byId.get(l.inventory_item_id);
@@ -596,11 +609,11 @@ export default function ReturnDraft() {
       {/* Add title (draft only) */}
       {isDraft && (
         <div className="relative max-w-md">
-          <input value={addSearch} onChange={e => setAddSearch(e.target.value)} placeholder="Add a title (search this publisher's full list)…"
+          <input value={addSearch} onChange={e => setAddSearch(e.target.value)} placeholder={anyTitle ? 'Add any title in the catalog (title, ISBN or author)…' : "Add a title (search this publisher's full list)…"}
             className="w-full px-3 py-2 border rounded text-sm dark:bg-gray-800" />
           {addSearch.trim().length >= 2 && (addSearching || addable.length === 0) && (
             <div className="absolute z-10 mt-1 w-full bg-white dark:bg-gray-800 border rounded shadow-lg px-3 py-2 text-sm opacity-70">
-              {addSearching ? 'Searching…' : 'No match in this publisher’s returnable list.'}
+              {addSearching ? 'Searching…' : anyTitle ? 'No matching book in the catalog (current preorders are excluded).' : 'No match in this publisher’s returnable list.'}
             </div>
           )}
           {addable.length > 0 && (
@@ -608,7 +621,7 @@ export default function ReturnDraft() {
               {addable.map(w => (
                 <button key={w.inventory_item_id} onClick={() => addLine(w)}
                   className="w-full text-left px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 border-b border-gray-100 dark:border-gray-700">
-                  {w.title} <span className="opacity-60">· {w.isbn} · {w.on_hand > 0 ? `${w.on_hand} on hand` : 'none recorded on hand'} · {w.sales_12mo} sold 12mo</span>
+                  {w.title} <span className="opacity-60">· {w.isbn} · {w.on_hand > 0 ? `${w.on_hand} on hand` : 'none recorded on hand'} · {w.sales_12mo} sold 12mo{anyTitle && w.supplier_name ? ` · ${w.supplier_name}` : ''}</span>
                 </button>
               ))}
             </div>
