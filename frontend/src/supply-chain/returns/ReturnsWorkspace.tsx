@@ -109,7 +109,9 @@ export default function ReturnsWorkspace() {
                 className="text-left px-3 py-2 border rounded text-sm hover:border-blue-400 disabled:opacity-50"
               >
                 {t.publisher_name}
-                <span className="block text-xs opacity-60">{t.return_units} suggested · {money(t.return_value_list)}</span>
+                <span className="block text-xs opacity-60">
+                  {t.any_title ? 'Any title in the catalog' : `${t.return_units} suggested · ${money(t.return_value_list)}`}
+                </span>
               </button>
             ))}
           </div>
@@ -157,11 +159,19 @@ export default function ReturnsWorkspace() {
                       <h4 className="font-semibold leading-tight">{t.publisher_name ?? '—'}</h4>
                       {creatingId === t.publisher_party_id && <span className="text-xs opacity-60">creating…</span>}
                     </div>
-                    <div className="mt-3 grid grid-cols-2 gap-y-2 text-sm">
-                      <div><div className="text-2xl font-bold">{(t.return_units || 0).toLocaleString()}</div><div className="text-xs opacity-60">units</div></div>
-                      <div><div className="text-2xl font-bold">{money(t.return_value_list)}</div><div className="text-xs opacity-60">list value</div></div>
-                    </div>
-                    <div className="mt-3 text-xs opacity-70">{t.titles_with_excess} of {t.titles} titles w/ excess{t.never_sold_titles > 0 ? ` · ${t.never_sold_titles} never sold` : ''}</div>
+                    {t.any_title ? (
+                      <div className="mt-3 text-sm opacity-70">
+                        Catch-all wholesaler: return any title in the catalog. No suggestion; start blank and add titles.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mt-3 grid grid-cols-2 gap-y-2 text-sm">
+                          <div><div className="text-2xl font-bold">{(t.return_units || 0).toLocaleString()}</div><div className="text-xs opacity-60">units</div></div>
+                          <div><div className="text-2xl font-bold">{money(t.return_value_list)}</div><div className="text-xs opacity-60">list value</div></div>
+                        </div>
+                        <div className="mt-3 text-xs opacity-70">{t.titles_with_excess} of {t.titles} titles w/ excess{t.never_sold_titles > 0 ? ` · ${t.never_sold_titles} never sold` : ''}</div>
+                      </>
+                    )}
                   </button>
                 ))}
               </div>
@@ -180,6 +190,9 @@ export default function ReturnsWorkspace() {
             <p className="text-sm opacity-70 mb-4">How would you like to start?</p>
 
             <div className="space-y-2">
+              {/* A catch-all wholesaler has no suggestion: it would be every
+                  overstocked book in the shop on one return. Blank only. */}
+              {!pending.any_title && (
               <button
                 disabled={!!creatingId}
                 onClick={() => start(pending.publisher_party_id, true)}
@@ -191,6 +204,7 @@ export default function ReturnsWorkspace() {
                   everything with excess against the last 12 months. Adjust or remove any line.
                 </div>
               </button>
+              )}
 
               <button
                 disabled={!!creatingId}
@@ -199,7 +213,9 @@ export default function ReturnsWorkspace() {
               >
                 <div className="font-medium text-sm">Start blank</div>
                 <div className="text-xs opacity-60">
-                  No lines. Add titles yourself by title or ISBN — for a short, deliberate return.
+                  {pending.any_title
+                    ? 'No lines. Add any title in the catalog by title, ISBN or author.'
+                    : 'No lines. Add titles yourself by title or ISBN — for a short, deliberate return.'}
                 </div>
               </button>
             </div>

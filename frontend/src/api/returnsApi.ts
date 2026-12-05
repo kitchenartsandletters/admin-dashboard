@@ -65,6 +65,12 @@ export interface ReturnsPublisherTile {
   return_units: number
   return_value_list: number
   never_sold_titles: number
+  /**
+   * True for the catch-all wholesaler (Ingram Content Group): it takes any
+   * catalogue title back, has no titles of its own, and its returns start
+   * blank. Totals are always zero. Absent on older backends.
+   */
+  any_title?: boolean
 }
 
 export interface ReturnsWorksheetRow {
@@ -84,6 +90,8 @@ export interface ReturnsWorksheetRow {
   never_sold_ever: boolean
   publisher_party_id: string
   publisher_name: string | null
+  /** Whose title it is; on the catch-all wholesaler's list this differs from publisher_name. */
+  supplier_name?: string | null
   keep_qty: number
   suggested_return: number
   suggested_return_value: number
@@ -108,7 +116,11 @@ export async function fetchReturnsPublishers(): Promise<ReturnsPublisherTile[]> 
 
 export async function fetchReturnsWorksheet(
   publisherId: string,
-  opts: { limit?: number; excessOnly?: boolean; search?: string; includeZeroStock?: boolean } = {},
+  opts: {
+    limit?: number; excessOnly?: boolean; search?: string; includeZeroStock?: boolean
+    /** Only these rows: a return looking up its own lines. */
+    inventoryItemIds?: string[]
+  } = {},
 ): Promise<ReturnsWorksheetResponse> {
   return sc(`/api/reporting/returns/worksheet${qs({
     publisher_id: publisherId,
@@ -116,6 +128,7 @@ export async function fetchReturnsWorksheet(
     excess_only: opts.excessOnly || undefined,
     include_zero_stock: opts.includeZeroStock || undefined,
     search: opts.search,
+    inventory_item_ids: opts.inventoryItemIds?.length ? opts.inventoryItemIds.join(',') : undefined,
   })}`)
 }
 
