@@ -111,6 +111,8 @@ Sometimes a shipment arrives with no PO — a direct delivery, a surprise reorde
 
 So even with no paperwork in the system, you end up with a proper order on record.
 
+**If the titles are already on an open order.** Before the new PO is created, the system checks every title against open orders from any supplier. If some are still owed on one, say KAL-10292, it asks **"These titles are on open PO KAL-10292. Receive against it?"** Usually the answer is yes: press **Receive against KAL-10292** and you're taken into that order. Making a new ad hoc PO instead would leave KAL-10292 showing as unreceived. If the box really is a separate order (an old backorder, extra copies), choose **No, this box is a separate order** and give a short reason. The reason is saved in the new PO's notes. The same check runs when you make an ad hoc PO from **New Purchase Order**, and typing a KAL PO number into the prefix or reference field there offers to receive against that order.
+
 ---
 
 ## New titles you've never carried
