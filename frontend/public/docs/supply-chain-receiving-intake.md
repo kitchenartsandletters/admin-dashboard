@@ -35,6 +35,8 @@ Prefer to choose the order yourself? You can skip scanning and use the lookup to
 
 A scanned slip with only one title asks the same question.
 
+**Picked the distributor as the supplier?** If you choose Hachette and then search for a Phaidon title, the title won't be offered, because it isn't a Hachette title. You'll see a note instead that names the catalog's supplier and any open order that has the title, with buttons to **switch the supplier** or (on an ad hoc PO) **receive against that order**. On an ad hoc receipt, a line filed under another supplier gets the same note.
+
 ---
 
 ## Step 2: Check the lines it read
