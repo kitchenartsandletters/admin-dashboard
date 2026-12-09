@@ -81,9 +81,18 @@ export interface SupplierParty {
   is_returnable: boolean | null
   discount_pct: number | null
   is_active: boolean
+  // Retired vendor code / superseded party. Never orderable.
+  is_deprecated?: boolean
   shopify_vendor_codes: string[] | null
   created_at: string
   updated_at: string
+}
+
+// A party POs can be raised against: active, not deprecated (retired), and
+// holding at least one active account. Mirrors the backend's "orderable"
+// (supply-chain-service supplier_profile.py) and the create-PO guard.
+export function isOrderableParty(d: { party: SupplierParty; accounts: { is_active: boolean }[] }): boolean {
+  return d.party.is_active !== false && !d.party.is_deprecated && d.accounts.some(a => a.is_active)
 }
 
 export interface SupplierPartyCreate {

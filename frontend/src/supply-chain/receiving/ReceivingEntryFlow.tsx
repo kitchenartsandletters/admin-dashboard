@@ -56,7 +56,7 @@ import {
   POCandidate,
   SlipMatchCandidate,
 } from '../../api/supplyChainApi'
-import { SupplierAccount, SupplierParty, SupplierDetail } from '../suppliers/supplierTypes'
+import { SupplierAccount, SupplierParty, SupplierDetail, isOrderableParty } from '../suppliers/supplierTypes'
 import { PurchaseOrder } from '../purchase-orders/purchaseOrderTypes'
 import { useLocations } from '../hooks/useLocations'
 import NewProductWizard from '../receiving/NewProductWizard'
@@ -614,7 +614,7 @@ function SupplierStep({ onSelect, initial, prefillTitle }: {
 
 function LineEntryStep({ lines, onAddLine, onUpdateLine, onRemoveLine, onOpenNewProduct, onDone, mismatchFor, supplierName, onSwitchSupplier }: {
   lines: SessionLine[]
-  mismatchFor:      (line: SessionLine) => { partyId: string; partyName: string } | null
+  mismatchFor:      (line: SessionLine) => { partyId: string; partyName: string; orderable: boolean } | null
   supplierName:     string | null
   onSwitchSupplier: (partyId: string, title: string | null) => void
   onAddLine:        (isbn: string, qty: number, cost: string, title: string) => void
@@ -691,7 +691,7 @@ function LineEntryStep({ lines, onAddLine, onUpdateLine, onRemoveLine, onOpenNew
 
 function LineItemRow({ line, mismatch, supplierName, onSwitchSupplier, onUpdateQty, onSkip, onRemove, onCreateProduct }: {
   line: SessionLine
-  mismatch: { partyId: string; partyName: string } | null
+  mismatch: { partyId: string; partyName: string; orderable: boolean } | null
   supplierName: string | null
   onSwitchSupplier: (partyId: string, title: string | null) => void
   onUpdateQty: (qty: number) => void
@@ -736,10 +736,14 @@ function LineItemRow({ line, mismatch, supplierName, onSwitchSupplier, onUpdateQ
             The catalog files this under <strong>{mismatch.partyName}</strong>, not {supplierName ?? 'this supplier'}.
             {' '}Even if {supplierName ?? 'they'} shipped the box, the receipt belongs under the publisher we ordered from.
           </p>
-          <button onClick={() => onSwitchSupplier(mismatch.partyId, line.existing_product?.title ?? null)}
-            className="mt-1.5 px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold">
-            Switch supplier to {mismatch.partyName}
-          </button>
+          {mismatch.orderable ? (
+            <button onClick={() => onSwitchSupplier(mismatch.partyId, line.existing_product?.title ?? null)}
+              className="mt-1.5 px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold">
+              Switch supplier to {mismatch.partyName}
+            </button>
+          ) : (
+            <p className="mt-1">{mismatch.partyName} is retired or inactive, so it can't be used. The title's supplier needs updating in the catalog.</p>
+          )}
         </div>
       )}
       {line.resolution === 'pending' && (
@@ -1088,7 +1092,7 @@ export default function ReceivingEntryFlow() {
   // Supplier check for ad hoc lines: the chosen supplier and its child
   // imprints. null = no check (none chosen yet, or a catch-all wholesaler).
   const [allowedPartyIds, setAllowedPartyIds] = useState<Set<string> | null>(null)
-  const [partyNames, setPartyNames] = useState<Record<string, string>>({})
+  const [partyNames, setPartyNames] = useState<Record<string, { name: string; orderable: boolean }>>({})
   const [lines, setLines]                 = useState<SessionLine[]>([])
   const [newProductTargetKey, setNewProductTargetKey] = useState<string | null>(null)
   const [executing, setExecuting]         = useState(false)
@@ -1141,7 +1145,7 @@ export default function ReceivingEntryFlow() {
     if (product?.party_id && !product.is_wholesaler) {
       try {
         const d = await fetchSupplierDetail(product.party_id)
-        if (d.accounts.some(a => a.is_active)) prefill = { party: d.party, accounts: d.accounts }
+        if (isOrderableParty(d)) prefill = { party: d.party, accounts: d.accounts }
       } catch { /* no prefill — staff pick the supplier as usual */ }
     }
     setSupplierPrefill(prefill)
@@ -1304,7 +1308,7 @@ export default function ReceivingEntryFlow() {
       .filter((p): p is string => !!p && !allowedPartyIds.has(p) && !(p in partyNames)))]
     missing.forEach(pid => {
       fetchSupplierDetail(pid)
-        .then(d => setPartyNames(prev => ({ ...prev, [pid]: d.party.name })))
+        .then(d => setPartyNames(prev => ({ ...prev, [pid]: { name: d.party.name, orderable: isOrderableParty(d) } })))
         .catch(() => { /* no name, no hint */ })
     })
   }, [lines, allowedPartyIds, partyNames])
@@ -1312,7 +1316,7 @@ export default function ReceivingEntryFlow() {
   const mismatchFor = useCallback((line: SessionLine) => {
     const pid = line.existing_product?.party_id
     if (!allowedPartyIds || !pid || allowedPartyIds.has(pid) || !partyNames[pid]) return null
-    return { partyId: pid, partyName: partyNames[pid] }
+    return { partyId: pid, partyName: partyNames[pid].name, orderable: partyNames[pid].orderable }
   }, [allowedPartyIds, partyNames])
 
   // Back to the supplier step with the title's catalog supplier pre-filled.
@@ -1320,7 +1324,7 @@ export default function ReceivingEntryFlow() {
   const switchSupplierTo = useCallback(async (partyId: string, title: string | null) => {
     try {
       const d = await fetchSupplierDetail(partyId)
-      if (!d.accounts.some(a => a.is_active)) return
+      if (!isOrderableParty(d)) return
       setSupplierPrefill({ party: d.party, accounts: d.accounts })
       setPrefillTitle(title)
       setStep('supplier')

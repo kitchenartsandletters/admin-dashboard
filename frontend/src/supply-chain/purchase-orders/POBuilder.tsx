@@ -88,7 +88,7 @@ import {
   type POEntryEvent,
 } from '../../api/supplyChainApi'
 import { createSupplierAccount, fetchB2bCustomers, createB2bCustomer } from '../../api/supplyChainApi'
-import { SupplierParty, SupplierAccount } from '../suppliers/supplierTypes'
+import { SupplierParty, SupplierAccount, isOrderableParty } from '../suppliers/supplierTypes'
 import type { B2bCustomer } from '../b2b-customers/b2bCustomerTypes'
 import type { SupplierDetail } from '../suppliers/supplierTypes'
 import { AdHocSource, PurchaseOrder } from '../purchase-orders/purchaseOrderTypes'
@@ -133,6 +133,9 @@ interface OutOfScopeHint {
   isbn: string
   partyId: string
   partyName: string
+  // false for retired / deprecated suppliers or ones with no active account:
+  // never offer switching to them.
+  orderable: boolean
   openPOs: { po_id: string; po_number: string; supplier: string | null; owed: number | null }[]
 }
 
@@ -203,7 +206,7 @@ function VariantSearchRow({
   const [results, setResults] = useState<VariantSearchResult[]>([])
   const [searching, setSearching] = useState(false)
   const [hints, setHints] = useState<OutOfScopeHint[]>([])
-  const partyNames = useRef<Map<string, string>>(new Map())
+  const partyInfo = useRef<Map<string, { name: string; orderable: boolean }>>(new Map())
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -231,10 +234,13 @@ function VariantSearchRow({
           const built: OutOfScopeHint[] = []
           for (const v of wide) {
             const pid = v.party_id as string
-            if (!partyNames.current.has(pid)) {
-              try { partyNames.current.set(pid, (await fetchSupplierDetail(pid)).party.name) }
-              catch { partyNames.current.set(pid, v.vendor || 'another supplier') }
+            if (!partyInfo.current.has(pid)) {
+              try {
+                const d = await fetchSupplierDetail(pid)
+                partyInfo.current.set(pid, { name: d.party.name, orderable: isOrderableParty(d) })
+              } catch { partyInfo.current.set(pid, { name: v.vendor || 'another supplier', orderable: false }) }
             }
+            const info = partyInfo.current.get(pid)!
             let openPOs: OutOfScopeHint['openPOs'] = []
             if (v.isbn) {
               try {
@@ -245,7 +251,7 @@ function VariantSearchRow({
                 })
               } catch { /* hint still useful without POs */ }
             }
-            built.push({ title: v.title, isbn: v.isbn, partyId: pid, partyName: partyNames.current.get(pid)!, openPOs })
+            built.push({ title: v.title, isbn: v.isbn, partyId: pid, partyName: info.name, orderable: info.orderable, openPOs })
           }
           if (!cancelled) setHints(built)
         }
@@ -329,7 +335,9 @@ function VariantSearchRow({
                 {h.title} <span className="font-mono text-xs text-amber-700 dark:text-amber-300">{h.isbn}</span>
               </p>
               <p className="text-xs text-amber-800 dark:text-amber-200 mt-0.5">
-                This is a <strong>{h.partyName}</strong> title, so it can't go on a {supplierName ?? 'this supplier'} PO, even if {supplierName ?? 'they'} shipped the box.
+                {h.orderable
+                  ? <>This is a <strong>{h.partyName}</strong> title, so it can't go on a {supplierName ?? 'this supplier'} PO, even if {supplierName ?? 'they'} shipped the box.</>
+                  : <>The catalog files this title under <strong>{h.partyName}</strong>, not {supplierName ?? 'this supplier'}.</>}
               </p>
               {h.openPOs.length > 0 && (
                 <p className="text-xs text-amber-800 dark:text-amber-200 mt-1">
@@ -341,13 +349,18 @@ function VariantSearchRow({
                 </p>
               )}
               <div className="flex flex-wrap gap-2 mt-2">
-                {canSwitchSupplier && onSwitchSupplier && (
+                {!h.orderable && (
+                  <span className="text-xs text-amber-700 dark:text-amber-300">
+                    {h.partyName} is retired or inactive, so a PO can't be raised against it. The title's supplier needs updating in the catalog before it can be ordered.
+                  </span>
+                )}
+                {h.orderable && canSwitchSupplier && onSwitchSupplier && (
                   <button type="button" onClick={() => onSwitchSupplier(h.partyId)}
                     className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">
                     Switch supplier to {h.partyName}
                   </button>
                 )}
-                {!canSwitchSupplier && (
+                {h.orderable && !canSwitchSupplier && (
                   <span className="text-xs text-amber-700 dark:text-amber-300">Start a separate PO under {h.partyName} for it.</span>
                 )}
                 {onReceiveAgainst && h.openPOs.map(o => (
@@ -618,8 +631,8 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
   const switchSupplierTo = async (partyId: string) => {
     try {
       const d = await fetchSupplierDetail(partyId)
+      if (!isOrderableParty(d)) return
       const active = d.accounts.filter(a => a.is_active)
-      if (active.length === 0) return
       setSupplierSelection({ party: d.party, accounts: active })
       setStep(1)
     } catch { /* leave the selection as it is */ }
