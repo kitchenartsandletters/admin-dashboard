@@ -28,6 +28,13 @@ The system reads all the pages and merges them into a single list of titles and 
 
 Prefer to choose the order yourself? You can skip scanning and use the lookup to filter the receivable orders and pick the right one directly.
 
+**Got a number that isn't a KAL PO?** The number we send a publisher (for example "Hachette PO# 2133") lives only at the publisher. If the lookup finds nothing, choose **Find it by ISBN** and enter one ISBN from the box. If an open order has that title, you'll be asked whether the box is **part of that order** or a **separate order**. Nothing is assumed: the same title can come in on its own order, such as an old backorder.
+
+- **Part of the order:** you receive against it as usual. The publisher's number is not added to it.
+- **Separate order:** a new ad hoc receipt starts with the title already on it, the supplier filled in from the catalog, and the publisher's number saved as its reference. Keep the catalog's supplier even if a distributor shipped the box (Phaidon titles shipped by Hachette still go under Phaidon).
+
+A scanned slip with only one title asks the same question.
+
 ---
 
 ## Step 2: Check the lines it read
