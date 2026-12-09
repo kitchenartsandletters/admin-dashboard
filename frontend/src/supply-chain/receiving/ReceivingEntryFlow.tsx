@@ -15,6 +15,15 @@
 //          Multiple candidates → 'isbn_match' (ranked list for staff to pick)
 //          No match → ad hoc path
 //     Manual path: live-filtered dropdown over receivable POs
+//       A search that matches no PO offers 'ref_isbn': the typed number is
+//       probably the reference we sent the publisher, not a KAL PO.
+//
+//   Step 'ref_isbn':
+//     Staff enter one ISBN from the box. Open POs carrying it are listed and
+//     staff say whether the box is part of one of them or a separate order.
+//     The publisher ref is only ever saved on a NEW ad hoc PO, never on an
+//     existing one (a box can be a separate order for the same title).
+//     Separate → 'supplier' pre-filled from the title's catalog party → 'lines'.
 //
 //   Step 'reconcile' (NEW #35):
 //     Side-by-side slip vs PO comparison. Staff review matched lines,
@@ -39,6 +48,7 @@ import {
   createPurchaseOrder,
   createPOLine,
   fetchPurchaseOrders,
+  fetchSupplierDetail,
   matchSlipToPO,
   POLookupResult,
   VariantSearchResult,
@@ -81,6 +91,7 @@ interface SessionLine {
 
 type FlowStep =
   | 'po_lookup'
+  | 'ref_isbn'        // typed ref matched no PO — find the box's order by ISBN
   | 'routing_confirm' // Staff confirms/overrides auto-detected PO routing before proceeding
   | 'isbn_match'      // ranked list of ISBN-based candidates
   | 'reconcile'       // side-by-side slip vs PO review
@@ -205,6 +216,158 @@ function ISBNMatchStep({
 }
 
 // ---------------------------------------------------------------------------
+// OrderQuestion — "is this box part of an open order, or a separate order?"
+//
+// Shown when a box holds a single title that open POs also carry. Matching on
+// ISBN alone cannot tell an order apart from a separate one for the same title
+// (e.g. an old backorder arriving while a big reorder is still open), so the
+// system never picks: staff answer. Neither answer is pre-selected.
+// ---------------------------------------------------------------------------
+
+function OrderQuestion({ isbn, title, candidates, onPartOf, onSeparate }: {
+  isbn:             string
+  title:            string | null
+  candidates:       SlipMatchCandidate[]
+  onPartOf:         (c: SlipMatchCandidate) => void
+  onSeparate:       () => void
+}) {
+  const norm = (v: string | null | undefined) => (v ?? '').replace(/[^0-9Xx]/g, '')
+  const lineFor = (c: SlipMatchCandidate) =>
+    c.reconciliation.find(r => (r.status === 'matched' || r.status === 'matched_fuzzy') && norm(r.isbn) === norm(isbn))
+    ?? c.reconciliation.find(r => r.status === 'matched' || r.status === 'matched_fuzzy')
+
+  return (
+    <div className="space-y-4">
+      <div className="border dark:border-gray-700 rounded-lg px-4 py-3">
+        <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">{title ?? 'This title'}</p>
+        <p className="text-xs font-mono text-gray-400 dark:text-gray-500 mt-0.5">{isbn}</p>
+        <p className="text-sm text-gray-700 dark:text-gray-300 mt-2">
+          {candidates.length === 1 ? 'An open order already has this title.' : `${candidates.length} open orders already have this title.`}
+          {' '}<strong>Is this box part of {candidates.length === 1 ? 'it' : 'one of them'}, or a separate order?</strong>
+        </p>
+        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+          The same title can arrive on its own order, such as an old backorder. Check the packing slip or ask whoever placed the order if you're unsure.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        {candidates.map(c => {
+          const line = lineFor(c)
+          const owed = line ? line.po_qty : null
+          return (
+            <button key={c.po_id} onClick={() => onPartOf(c)}
+              className="w-full text-left border dark:border-gray-700 rounded-lg px-4 py-3
+                         hover:border-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors">
+              <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                Part of <span className="font-mono">{c.po_number}</span>
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                {c.supplier_name ?? c.account_label ?? '—'}
+                {c.informal_ref && <span className="font-mono ml-1">· ref {c.informal_ref}</span>}
+                {c.is_ad_hoc && <span className="ml-1">· ad hoc</span>}
+              </p>
+              {line && (
+                <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+                  {owed} still owed of {line.po_ordered ?? '—'} ordered
+                </p>
+              )}
+            </button>
+          )
+        })}
+
+        <button onClick={onSeparate}
+          className="w-full text-left border dark:border-gray-700 rounded-lg px-4 py-3
+                     hover:border-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors">
+          <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">Separate order</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+            Start a new receipt with the supplier filled in from the catalog. The open order{candidates.length === 1 ? ' is' : 's are'} left as {candidates.length === 1 ? 'it is' : 'they are'}.
+          </p>
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// RefIsbnStep — the typed number matched no PO.
+//
+// Usually it's the reference we sent the publisher (e.g. "Hachette PO# 2133"),
+// which lives only at the publisher. Find the box's order by ISBN instead.
+// The ref is carried forward and saved only on a new ad hoc PO.
+// ---------------------------------------------------------------------------
+
+function RefIsbnStep({ publisherRef, onPartOf, onSeparate, onBack }: {
+  publisherRef: string
+  onPartOf:     (c: SlipMatchCandidate) => void
+  onSeparate:   (isbn: string, qty: number, product: VariantSearchResult | null) => void
+  onBack:       () => void
+}) {
+  const [isbn, setIsbn]         = useState('')
+  const [qty, setQty]           = useState('1')
+  const [checking, setChecking] = useState(false)
+  const [error, setError]       = useState<string | null>(null)
+  const [found, setFound]       = useState<{ isbn: string; qty: number; candidates: SlipMatchCandidate[]; product: VariantSearchResult | null } | null>(null)
+
+  const handleCheck = async () => {
+    const clean = isbn.replace(/[^0-9Xx]/g, '').toUpperCase()
+    if (clean.length < 10) { setError('Enter the full ISBN from the book or the packing slip.'); return }
+    const n = Math.max(1, parseInt(qty) || 1)
+    setChecking(true); setError(null)
+    try {
+      const [match, products] = await Promise.all([
+        matchSlipToPO({ isbns: [clean], quantities: { [clean]: n } }),
+        lookupProductByISBN(clean),
+      ])
+      const product = products[0] ?? null
+      const candidates = match.candidates.filter(c => !c.is_test)
+      if (candidates.length === 0) { onSeparate(clean, n, product); return }
+      setFound({ isbn: clean, qty: n, candidates, product })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Lookup failed')
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  if (found) {
+    return (
+      <div className="space-y-5">
+        <StepHeader step={1} label="Which order is this box?"
+          sub={`Reference "${publisherRef}" isn't a KAL PO, so the system looked up the title instead.`} />
+        <OrderQuestion isbn={found.isbn} title={found.product?.title ?? null} candidates={found.candidates}
+          onPartOf={onPartOf}
+          onSeparate={() => onSeparate(found.isbn, found.qty, found.product)} />
+        <button onClick={() => setFound(null)} className="text-sm text-gray-500 dark:text-gray-400 hover:underline">← Different ISBN</button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-5">
+      <StepHeader step={1} label="Find the order by ISBN"
+        sub={`"${publisherRef}" doesn't match any KAL PO. It's probably the reference we sent the publisher, which only the publisher has on file.`} />
+      <div className="border dark:border-gray-700 rounded-lg p-4 space-y-3 bg-gray-50/50 dark:bg-gray-900/30">
+        <p className="text-sm text-gray-700 dark:text-gray-300">Scan or type an ISBN from the box. The system will check whether an open order has it.</p>
+        <div className="grid grid-cols-3 gap-3">
+          <div className="col-span-2"><Label required>ISBN</Label>
+            <Input value={isbn} onChange={e => setIsbn(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleCheck()}
+              placeholder="9780714876023" autoFocus />
+          </div>
+          <div><Label required>Qty in box</Label><Input type="number" min={1} value={qty} onChange={e => setQty(e.target.value)} /></div>
+        </div>
+        <p className="text-[11px] text-gray-400 dark:text-gray-500">More than one title in the box? Start with any one; you can add the rest later.</p>
+        {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+        <button onClick={handleCheck} disabled={!isbn.trim() || checking}
+          className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50 transition-colors">
+          {checking ? 'Checking…' : 'Check open orders →'}
+        </button>
+      </div>
+      <button onClick={onBack} className="text-sm text-gray-500 dark:text-gray-400 hover:underline">← Back to PO search</button>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Step 1: Upload Packing Slip
 // ---------------------------------------------------------------------------
 
@@ -215,6 +378,7 @@ function POLookupStep({
   onSlipLinesReady,
   onCandidatesFound,
   onISBNMatchFound,
+  onRefMiss,
 }: {
   onExactMatch:       (po: PurchaseOrder) => void
   onFuzzyMatches:     (pos: POLookupResult[]) => void
@@ -222,6 +386,7 @@ function POLookupStep({
   onSlipLinesReady:   (lines: ParsedSlipLine[]) => void
   onCandidatesFound:  (candidates: POCandidate[], poReference: string) => void
   onISBNMatchFound:   (candidates: SlipMatchCandidate[], strong: string | null, slipLines: ParsedSlipLine[]) => void
+  onRefMiss:          (ref: string) => void
 }) {
   const [query, setQuery]         = useState('')
   const [results, setResults]     = useState<PurchaseOrder[]>([])
@@ -323,12 +488,21 @@ function POLookupStep({
               ))}
             </div>
           )}
-          {open && !searching && results.length === 0 && query.trim().length > 0 && (
-            <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-white dark:bg-gray-900 border dark:border-gray-700 rounded-md shadow-xl px-4 py-3 text-sm text-gray-400 dark:text-gray-500">
-              No receivable POs match "{query}"
-            </div>
-          )}
         </div>
+        {/* A miss is usually the reference we sent the publisher, not a KAL PO.
+            Don't dead-end: carry the ref forward and find the order by ISBN. */}
+        {!searching && results.length === 0 && query.trim().length > 0 && (
+          <div className="px-4 py-3 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 space-y-2">
+            <p className="text-sm text-amber-900 dark:text-amber-100">
+              No KAL PO matches <span className="font-mono font-semibold">{query.trim()}</span>.
+              If that's the number we sent the publisher, the system doesn't have it. Find the order by ISBN instead.
+            </p>
+            <button onClick={() => onRefMiss(query.trim())}
+              className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors">
+              Find it by ISBN →
+            </button>
+          </div>
+        )}
         <button onClick={() => onNoMatch('')}
           className="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:underline">
           No PO number — create ad hoc receipt
@@ -393,9 +567,16 @@ function POCandidateRow({ po, onSelect }: { po: POLookupResult; onSelect: (po: P
 // Step 2: Supplier identification
 // ---------------------------------------------------------------------------
 
-function SupplierStep({ onSelect }: { onSelect: (detail: SupplierDetail) => void }) {
+function SupplierStep({ onSelect, initial, prefillTitle }: {
+  onSelect: (detail: SupplierDetail) => void
+  // Pre-filled from the title's catalog entry on the separate-order path, so a
+  // box that a distributor shipped (e.g. Hachette for Phaidon) still lands on
+  // the publisher we ordered from. Staff can change it.
+  initial?:      { party: SupplierParty; accounts: SupplierAccount[] } | null
+  prefillTitle?: string | null
+}) {
   const HQ_LOCATION_ID = 'gid://shopify/Location/40052293765'
-  const [selection, setSelection] = useState<{ party: SupplierParty; accounts: SupplierAccount[] } | null>(null)
+  const [selection, setSelection] = useState<{ party: SupplierParty; accounts: SupplierAccount[] } | null>(initial ?? null)
   const effectiveAccount = selection ? resolveAccountForLocation(selection.accounts, HQ_LOCATION_ID) : null
 
   const handleConfirm = () => {
@@ -407,6 +588,12 @@ function SupplierStep({ onSelect }: { onSelect: (detail: SupplierDetail) => void
     <div className="space-y-5">
       <StepHeader step={2} label="Identify Publisher"
         sub="Search by publisher name. The system will resolve the account and ordering pathway." />
+      {initial && (
+        <div className="px-3 py-2.5 rounded-md bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-sm text-blue-900 dark:text-blue-100">
+          Filled in from the catalog: {prefillTitle ? <em>{prefillTitle}</em> : 'this title'} is filed under <strong>{initial.party.name}</strong>.
+          {' '}Keep it even if a distributor shipped the box. Change it only if this order was placed with someone else.
+        </div>
+      )}
       <SupplierAccountPicker value={selection} effectiveAccount={effectiveAccount}
         onChange={setSelection} label="Publisher or distributor"
         placeholder="Graywolf Press, Phaidon, Brian Voll…" autoFocus />
@@ -652,6 +839,7 @@ function RoutingConfirmStep({
   onOverrideMulti,
   onAdHoc,
   onBack,
+  onSeparate,
 }: {
   pending:          PendingRouting
   candidates:       SlipMatchCandidate[]
@@ -661,6 +849,7 @@ function RoutingConfirmStep({
   onOverrideMulti:  (candidates: SlipMatchCandidate[]) => void
   onAdHoc:          () => void
   onBack:           () => void
+  onSeparate:       () => void
 }) {
   const [mode, setMode] = useState<'confirm' | 'pick_single' | 'pick_multi'>('confirm')
   // For multi-PO override: staff toggle which candidates to include
@@ -768,6 +957,22 @@ function RoutingConfirmStep({
     )
   }
 
+  // One title on the slip: ISBN coverage is 100% for every open PO carrying it,
+  // so a "match" says nothing about which order the box belongs to. Ask.
+  const slipIsbns = new Set(slipLines.map(l => (l.isbn ?? '').replace(/[^0-9Xx]/g, '')).filter(Boolean))
+  if (pending.type === 'single' && slipIsbns.size === 1 && candidates.length > 0) {
+    const only = slipLines.find(l => l.isbn) ?? null
+    return (
+      <div className="space-y-5">
+        <StepHeader step={1} label="Which order is this box?"
+          sub="This slip has one title, and an open order has it too. Tell the system which it is." />
+        <OrderQuestion isbn={[...slipIsbns][0]} title={only?.title ?? null} candidates={candidates}
+          onPartOf={onOverrideSingle} onSeparate={onSeparate} />
+        <button onClick={onBack} className="text-sm text-gray-400 dark:text-gray-500 hover:underline">← Back to scan</button>
+      </div>
+    )
+  }
+
   // Default: confirm view
   return (
     <div className="space-y-5">
@@ -856,6 +1061,8 @@ export default function ReceivingEntryFlow() {
   const [pendingRouting, setPendingRouting] = useState<PendingRouting | null>(null)
   const [existingPO, setExistingPO]       = useState<PurchaseOrder | null>(null)
   const [supplierDetail, setSupplierDetail] = useState<SupplierDetail | null>(null)
+  const [supplierPrefill, setSupplierPrefill] = useState<{ party: SupplierParty; accounts: SupplierAccount[] } | null>(null)
+  const [prefillTitle, setPrefillTitle]   = useState<string | null>(null)
   const [lines, setLines]                 = useState<SessionLine[]>([])
   const [newProductTargetKey, setNewProductTargetKey] = useState<string | null>(null)
   const [executing, setExecuting]         = useState(false)
@@ -876,8 +1083,54 @@ export default function ReceivingEntryFlow() {
   }, [])
 
   const handleNoMatch = useCallback((poNumber: string) => {
+    setSupplierPrefill(null); setPrefillTitle(null)
     setSlipPoNumber(poNumber); setStep('supplier')
   }, [])
+
+  // Typed number matched no PO — treat it as the publisher's reference and
+  // find the box's order by ISBN. The ref is kept for a NEW ad hoc PO only.
+  const handleRefMiss = useCallback((ref: string) => {
+    setSlipPoNumber(ref); setStep('ref_isbn')
+  }, [])
+
+  // Box is part of an existing PO: receive against it. The publisher ref is
+  // NOT written to that PO — it belongs to a different order.
+  const handlePartOf = useCallback((c: SlipMatchCandidate) => {
+    setSlipPoNumber('')
+    setReconcileCandidate(c)
+    setStep('reconcile')
+  }, [])
+
+  // Box is a separate order: start an ad hoc receipt with the title already on
+  // it and the supplier pre-filled from the title's catalog party.
+  const startSeparateOrder = useCallback(async (isbn: string, qty: number, product: VariantSearchResult | null, slipTitle = '') => {
+    setLines([{
+      _key: crypto.randomUUID(), isbn, quantity: qty, unit_cost: '',
+      title_from_slip: product?.title ?? slipTitle,
+      resolution: product ? 'existing' : 'pending',
+      existing_product: product ?? undefined,
+    }])
+    setPrefillTitle(product?.title ?? (slipTitle || null))
+    let prefill: { party: SupplierParty; accounts: SupplierAccount[] } | null = null
+    if (product?.party_id && !product.is_wholesaler) {
+      try {
+        const d = await fetchSupplierDetail(product.party_id)
+        if (d.accounts.some(a => a.is_active)) prefill = { party: d.party, accounts: d.accounts }
+      } catch { /* no prefill — staff pick the supplier as usual */ }
+    }
+    setSupplierPrefill(prefill)
+    setStep('supplier')
+  }, [])
+
+  // Scan path, one-title slip, staff say "separate order".
+  const handleScanSeparate = useCallback(async () => {
+    const sl = sessionSlipLines.find(l => l.isbn)
+    if (!sl?.isbn) { setStep('supplier'); return }
+    const isbn = sl.isbn.replace(/[^0-9Xx]/g, '')
+    let product: VariantSearchResult | null = null
+    try { product = (await lookupProductByISBN(isbn))[0] ?? null } catch { /* resolve later on the lines step */ }
+    await startSeparateOrder(isbn, sl.quantity ?? 1, product, sl.title ?? '')
+  }, [sessionSlipLines, startSeparateOrder])
 
   const handleFuzzySelect = useCallback((po: PurchaseOrder) => {
     if (po.status === 'received') { setExistingPO(po); setStep('po_received'); return }
@@ -986,6 +1239,7 @@ export default function ReceivingEntryFlow() {
 
   // Called from RoutingConfirmStep when staff bypass PO matching entirely
   const handleRoutingOverrideAdHoc = useCallback(() => {
+    setSupplierPrefill(null); setPrefillTitle(null)
     setStep('supplier')
   }, [])
 
@@ -1133,6 +1387,16 @@ export default function ReceivingEntryFlow() {
           onSlipLinesReady={handleSlipLinesReadyFull}
           onCandidatesFound={handleCandidatesFound}
           onISBNMatchFound={handleISBNMatchFound}
+          onRefMiss={handleRefMiss}
+        />
+      )}
+
+      {step === 'ref_isbn' && (
+        <RefIsbnStep
+          publisherRef={slipPoNumber}
+          onPartOf={handlePartOf}
+          onSeparate={(isbn, qty, product) => { void startSeparateOrder(isbn, qty, product) }}
+          onBack={() => { setSlipPoNumber(''); setStep('po_lookup') }}
         />
       )}
 
@@ -1147,6 +1411,7 @@ export default function ReceivingEntryFlow() {
           onOverrideMulti={handleRoutingOverrideMulti}
           onAdHoc={handleRoutingOverrideAdHoc}
           onBack={() => setStep('po_lookup')}
+          onSeparate={() => { void handleScanSeparate() }}
         />
       )}
 
@@ -1216,7 +1481,10 @@ export default function ReceivingEntryFlow() {
         </div>
       )}
 
-      {step === 'supplier' && <SupplierStep onSelect={handleSupplierSelect} />}
+      {step === 'supplier' && (
+        <SupplierStep key={supplierPrefill?.party.id ?? 'blank'} onSelect={handleSupplierSelect}
+          initial={supplierPrefill} prefillTitle={prefillTitle} />
+      )}
 
       {step === 'lines' && (
         <>

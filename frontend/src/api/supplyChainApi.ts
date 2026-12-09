@@ -263,6 +263,10 @@ export interface VariantSearchResult {
   title: string
   isbn: string
   vendor: string
+  // Catalog placement — the backend has always returned these.
+  account_id?: string | null
+  party_id?: string | null
+  is_wholesaler?: boolean
 }
 /**
  * Catalogue search for adding a title to a PO.
