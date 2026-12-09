@@ -76,6 +76,8 @@ import {
   createPurchaseOrder,
   createPOLine,
   searchVariants,
+  matchSlipToPO,
+  fetchSupplierDetail,
   submitPurchaseOrder,
   downloadPOPdf,
   fetchPurchaseOrders,
@@ -120,6 +122,18 @@ interface VariantSearchResult {
   title: string
   isbn: string
   vendor: string
+  party_id?: string | null
+}
+
+// A title the supplier-scoped search filtered out, shown as a hint (never
+// pickable): which supplier the catalog files it under, and any open POs that
+// already carry it. The supplier guardrail is unchanged.
+interface OutOfScopeHint {
+  title: string
+  isbn: string
+  partyId: string
+  partyName: string
+  openPOs: { po_id: string; po_number: string; supplier: string | null; owed: number | null }[]
 }
 
 const QTY_ONE_WARNING = 'single_line_qty_one'
@@ -165,6 +179,10 @@ function VariantSearchRow({
   existingItemIds,
   partyId,
   orderableOnly,
+  supplierName,
+  canSwitchSupplier,
+  onSwitchSupplier,
+  onReceiveAgainst,
 }: {
   onPick: (item: PickedItem) => void
   existingItemIds: Set<string>
@@ -173,10 +191,19 @@ function VariantSearchRow({
   partyId?: string | null
   // Hide Shopify DRAFT / ARCHIVED titles. Off for ad hoc POs (exempt).
   orderableOnly: boolean
+  // Out-of-scope hint: shown when the scoped search misses but the catalog
+  // has the title under another supplier (e.g. a Phaidon title searched on a
+  // Hachette PO because Hachette shipped the box).
+  supplierName?: string | null
+  canSwitchSupplier?: boolean
+  onSwitchSupplier?: (partyId: string) => void
+  onReceiveAgainst?: (poId: string, poNumber: string) => void
 }) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<VariantSearchResult[]>([])
   const [searching, setSearching] = useState(false)
+  const [hints, setHints] = useState<OutOfScopeHint[]>([])
+  const partyNames = useRef<Map<string, string>>(new Map())
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -188,19 +215,47 @@ function VariantSearchRow({
   }, [])
 
   useEffect(() => {
-    if (query.length < 3) { setResults([]); return }
+    if (query.length < 3) { setResults([]); setHints([]); return }
+    let cancelled = false
     const t = setTimeout(async () => {
       setSearching(true)
       try {
         const data = await searchVariants(query, partyId, { orderableOnly })
+        if (cancelled) return
         setResults(data.slice(0, 15))
+        setHints([])
+        // Scoped miss: look in the whole catalog and explain, don't offer.
+        if (data.length === 0 && partyId) {
+          const wide = (await searchVariants(query, null, { orderableOnly }))
+            .filter(v => v.party_id && v.party_id !== partyId).slice(0, 3)
+          const built: OutOfScopeHint[] = []
+          for (const v of wide) {
+            const pid = v.party_id as string
+            if (!partyNames.current.has(pid)) {
+              try { partyNames.current.set(pid, (await fetchSupplierDetail(pid)).party.name) }
+              catch { partyNames.current.set(pid, v.vendor || 'another supplier') }
+            }
+            let openPOs: OutOfScopeHint['openPOs'] = []
+            if (v.isbn) {
+              try {
+                const m = await matchSlipToPO({ isbns: [v.isbn], quantities: {} })
+                openPOs = m.candidates.filter(c => !c.is_test).map(c => {
+                  const line = c.reconciliation.find(r => r.status === 'matched' || r.status === 'matched_fuzzy')
+                  return { po_id: c.po_id, po_number: c.po_number, supplier: c.account_label ?? c.supplier_name, owed: line ? line.po_qty : null }
+                })
+              } catch { /* hint still useful without POs */ }
+            }
+            built.push({ title: v.title, isbn: v.isbn, partyId: pid, partyName: partyNames.current.get(pid)!, openPOs })
+          }
+          if (!cancelled) setHints(built)
+        }
       } catch {
-        setResults([])
+        if (!cancelled) { setResults([]); setHints([]) }
       } finally {
-        setSearching(false)
+        if (!cancelled) setSearching(false)
       }
     }, 300)
-    return () => clearTimeout(t)
+    return () => { cancelled = true; clearTimeout(t) }
   }, [query, partyId, orderableOnly])
 
   const nav = useComboboxNav({
@@ -264,6 +319,46 @@ function VariantSearchRow({
               </button>
             )
           })}
+        </div>
+      )}
+      {!searching && results.length === 0 && hints.length > 0 && (
+        <div className="mt-2 space-y-2">
+          {hints.map(h => (
+            <div key={h.isbn || h.title} className="px-3 py-2.5 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 text-sm">
+              <p className="font-medium text-amber-900 dark:text-amber-100">
+                {h.title} <span className="font-mono text-xs text-amber-700 dark:text-amber-300">{h.isbn}</span>
+              </p>
+              <p className="text-xs text-amber-800 dark:text-amber-200 mt-0.5">
+                This is a <strong>{h.partyName}</strong> title, so it can't go on a {supplierName ?? 'this supplier'} PO, even if {supplierName ?? 'they'} shipped the box.
+              </p>
+              {h.openPOs.length > 0 && (
+                <p className="text-xs text-amber-800 dark:text-amber-200 mt-1">
+                  Open order{h.openPOs.length > 1 ? 's' : ''} with this title:{' '}
+                  {h.openPOs.map((o, i) => (
+                    <span key={o.po_id}>{i > 0 && ', '}<span className="font-mono font-semibold">{o.po_number}</span>{o.supplier ? ` (${o.supplier}` : ' ('}{o.owed != null ? `, ${o.owed} still owed)` : ')'}</span>
+                  ))}.
+                  {onReceiveAgainst && ' If the box is part of that order, receive against it. If it is a separate order, switch the supplier.'}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2 mt-2">
+                {canSwitchSupplier && onSwitchSupplier && (
+                  <button type="button" onClick={() => onSwitchSupplier(h.partyId)}
+                    className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">
+                    Switch supplier to {h.partyName}
+                  </button>
+                )}
+                {!canSwitchSupplier && (
+                  <span className="text-xs text-amber-700 dark:text-amber-300">Start a separate PO under {h.partyName} for it.</span>
+                )}
+                {onReceiveAgainst && h.openPOs.map(o => (
+                  <button key={o.po_id} type="button" onClick={() => onReceiveAgainst(o.po_id, o.po_number)}
+                    className="px-2.5 py-1 rounded border border-amber-400 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/40">
+                    Receive against {o.po_number}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -516,6 +611,26 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
   }
   const removeLine = (key: string) => setLines(prev => prev.filter(l => l._key !== key))
   const existingItemIds = new Set(lines.map(l => l.inventory_item_id))
+
+  // Out-of-scope hint actions (VariantSearchRow). Switching sends staff back to
+  // step 1 with the title's catalog supplier selected, so they confirm the
+  // account and location; nothing is added under the original supplier.
+  const switchSupplierTo = async (partyId: string) => {
+    try {
+      const d = await fetchSupplierDetail(partyId)
+      const active = d.accounts.filter(a => a.is_active)
+      if (active.length === 0) return
+      setSupplierSelection({ party: d.party, accounts: active })
+      setStep(1)
+    } catch { /* leave the selection as it is */ }
+  }
+  // Box is part of an existing open PO: receive against it instead of
+  // building a new one. Only offered on ad hoc POs (stock that already came in).
+  const receiveAgainstExisting = (poId: string, poNumber: string) => {
+    if (lines.length > 0 && !window.confirm(`Discard this new PO and receive against ${poNumber}?`)) return
+    onClose()
+    navigate(`/receiving/wizard?po=${poId}`)
+  }
 
   // Display order only — newest line first, so the line just added sits at the
   // top of the list and can be checked without scrolling to the bottom.
@@ -1011,7 +1126,11 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
                 </div>
 
                 <VariantSearchRow onPick={openAddLine} existingItemIds={existingItemIds} partyId={supplierSelection?.party.id ?? null}
-                  orderableOnly={!isAdHoc} />
+                  orderableOnly={!isAdHoc}
+                  supplierName={supplierSelection?.party.name ?? null}
+                  canSwitchSupplier={lines.length === 0}
+                  onSwitchSupplier={switchSupplierTo}
+                  onReceiveAgainst={isAdHoc ? receiveAgainstExisting : undefined} />
                 {effectiveAccount?.is_wholesaler && (
                   <p className="text-[11px] text-blue-600 dark:text-blue-400">
                     {supplierSelection?.party.name} is a convenience vendor — the full catalog is searchable here, not just its own titles.
