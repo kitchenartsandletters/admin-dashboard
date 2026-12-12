@@ -1,4 +1,4 @@
-# Supplier Cosmology Map
+# Supplier Cosmology
 
 The cosmology map is the big-picture view of how all your suppliers relate to one another — which imprints belong to which publishers, who distributes whom, and which vendor codes are legacy leftovers you shouldn't use anymore.
 

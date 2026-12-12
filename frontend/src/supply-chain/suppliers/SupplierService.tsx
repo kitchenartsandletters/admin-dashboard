@@ -278,7 +278,7 @@ export default function SupplierService() {
       <div className="p-4 sm:p-6 space-y-6 bg-white dark:bg-gray-950 min-h-screen">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 tracking-tight">Publishers</h1>
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 tracking-tight">Suppliers</h1>
             <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
               {loading ? 'Loading pipeline…' : `${counts.all} total profiles`}
             </p>

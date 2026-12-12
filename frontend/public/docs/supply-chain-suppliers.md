@@ -37,7 +37,7 @@ A single supplier can wear more than one hat — a party might be both a publish
 
 Big publishers contain many imprints (Viking, Knopf, Clarkson Potter, and so on, all under Penguin Random House). In the directory these show up as children of their parent. You generally **order through the parent**, even though a book might be branded with the imprint's name. The detail panel for a parent shows its imprints; opening one shows who its parent is.
 
-If you want the full picture of how everything relates — who's an imprint, who's a distribution client, which codes are legacy — that's what the **Cosmology Map** is for. See its guide.
+If you want the full picture of how everything relates — who's an imprint, who's a distribution client, which codes are legacy — that's what the **Supplier Cosmology** page is for. See its guide.
 
 ---
 
