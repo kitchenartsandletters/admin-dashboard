@@ -65,6 +65,16 @@ You don't have to fill in everything. A party with just a name and a role is a v
 
 ---
 
+## A book with two suppliers ("Also supplies")
+
+Every book has one usual supplier. Sometimes a second supplier also brings us copies, for example an author who drops off books we normally order from the distributor.
+
+To allow that, open the second supplier's full profile, find **Also supplies**, and click **+ Add title**. After that, the book shows up when you search on a PO for that supplier, marked "also supplied by", and receiving works as normal.
+
+The book keeps its usual supplier for everything else: returns, reports, and the supplier shown in the catalog.
+
+---
+
 ## A note on vendor codes and "SMP"
 
 Books carry short vendor codes inherited from the old system (like HAR, WOR, TSP). The system knows how these map to the real suppliers, so ordering and receiving keep working whether a book is labeled with a code or a full name.

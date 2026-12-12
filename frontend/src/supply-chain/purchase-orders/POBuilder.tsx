@@ -132,6 +132,9 @@ interface VariantSearchResult {
   isbn: string
   vendor: string
   party_id?: string | null
+  // In scope only because it's listed as an alternate for the PO's supplier
+  // (supply-chain-service docs/ALTERNATE_SUPPLIERS.md), e.g. an author's copies.
+  is_alternate?: boolean
 }
 
 // A title the supplier-scoped search filtered out, shown as a hint (never
@@ -330,6 +333,9 @@ function VariantSearchRow({
                 </span>
                 <span className="text-xs text-gray-400">
                   {v.isbn}{already ? ' — already added' : ''}
+                  {v.is_alternate && !already && (
+                    <span className="ml-1.5 text-blue-600 dark:text-blue-400">· also supplied by {supplierName ?? 'this supplier'}</span>
+                  )}
                 </span>
               </button>
             )
