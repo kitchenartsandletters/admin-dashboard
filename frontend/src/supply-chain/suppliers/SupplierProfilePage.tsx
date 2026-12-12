@@ -18,6 +18,7 @@ import {
 } from '../../api/vendorManagementApi'
 import { roleLabel, ORDERING_METHOD_LABELS, type OrderingMethod } from './supplierTypes'
 import VendorCodeEditor from './VendorCodeEditor'
+import AlternateTitles from './AlternateTitles'
 import AccountFormModal, { ACCOUNT_FIELD_LABELS } from './AccountFormModal'
 import ModalShell from '../../components/ModalShell'
 import { deactivateSupplierAccount, updateSupplierAccount } from '../../api/supplyChainApi'
@@ -306,6 +307,10 @@ export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, o
         </div>
       </section>
 
+      {/* Titles this supplier also supplies (alternates, docs/ALTERNATE_SUPPLIERS.md) */}
+      <AlternateTitles partyId={party.id} partyName={party.name} canAdd={!party.is_deprecated}
+        onOpenSupplier={onOpenSupplier} />
+
       {/* Setup requests */}
       {profile.open_setup_requests.length > 0 && (
         <section className={card}>
@@ -342,7 +347,9 @@ export default function SupplierProfilePage({ partyId, refreshKey = 0, onBack, o
                     <span className="font-medium">{changeLabel(c.change_type)}</span>
                     {c.change_type === 'account_changed'
                       ? accountChangeDetail(c.old_value, c.new_value)
-                      : changeDetail(c.old_value, c.new_value)}
+                      : c.change_type.startsWith('alternate_title_')
+                        ? alternateChangeDetail(c.old_value, c.new_value)
+                        : changeDetail(c.old_value, c.new_value)}
                   </p>
                   <p className="text-[11px] text-gray-500 dark:text-gray-400">
                     {fmtDateTime(c.changed_at)}{c.changed_by && ` · ${c.changed_by}`}{c.reason && ` · ${c.reason}`}
@@ -600,6 +607,8 @@ const CHANGE_LABELS: Record<string, string> = {
   relationship_changed: 'Relationship changed',
   notes_changed: 'Notes changed',
   account_changed: 'Account changed',
+  alternate_title_added: 'Also supplies',
+  alternate_title_removed: 'No longer supplies',
 }
 
 function changeLabel(t: string): string {
@@ -620,6 +629,14 @@ function changeDetail(oldV: unknown, newV: unknown): string {
   const nv = short(newV)
   if (o == null && nv == null) return ''
   return `: ${o ?? '—'} → ${nv ?? '—'}`
+}
+
+/** alternate_title_added / _removed (migration 075): old or new value holds the title and ISBN. */
+function alternateChangeDetail(oldV: unknown, newV: unknown): string {
+  const v = (newV ?? oldV) as { title?: string | null; isbn?: string | null } | null
+  if (!v || typeof v !== 'object') return ''
+  const t = [v.title, v.isbn].filter(Boolean).join(', ')
+  return t ? `: ${t}` : ''
 }
 
 const ACCOUNT_CHANGE_FIELDS: Record<string, string> = {

@@ -267,6 +267,12 @@ export interface VariantSearchResult {
   account_id?: string | null
   party_id?: string | null
   is_wholesaler?: boolean
+  /**
+   * Scoped searches only: the title is in scope because it is listed as an
+   * alternate for the PO's supplier (supply-chain-service migration 074,
+   * docs/ALTERNATE_SUPPLIERS.md). party_id still names its default supplier.
+   */
+  is_alternate?: boolean
 }
 /**
  * Catalogue search for adding a title to a PO.
@@ -281,6 +287,31 @@ export async function searchVariants(query: string, partyId?: string | null, opt
   return sc(`/api/suppliers/products/search${qs({ q: query, party_id: partyId ?? undefined, limit: 15, orderable_only: opts.orderableOnly || undefined })}`)
 }
 export async function lookupProductByISBN(isbn: string): Promise<VariantSearchResult[]> { return sc(`/api/suppliers/products/search${qs({ q: isbn, limit: 5 })}`) }
+
+// ── Alternate suppliers for a title (supply-chain-service docs/ALTERNATE_SUPPLIERS.md) ──
+// A title keeps one default supplier; an alternate only lets a PO under that
+// supplier carry it. Returns and reporting stay with the default.
+export interface AlternateTitle {
+  inventory_item_id: string
+  title: string | null
+  isbn: string | null
+  default_party_id: string | null
+  default_party_name: string | null
+  notes: string | null
+  created_by: string | null
+  created_at: string
+}
+export async function fetchAlternateTitles(partyId: string): Promise<AlternateTitle[]> {
+  return sc(`/api/suppliers/${partyId}/alternate-titles`)
+}
+export async function addAlternateTitle(partyId: string, inventoryItemId: string, notes?: string): Promise<AlternateTitle> {
+  return sc(`/api/suppliers/${partyId}/alternate-titles`, {
+    method: 'POST', body: JSON.stringify({ inventory_item_id: inventoryItemId, notes: notes || undefined }),
+  })
+}
+export async function removeAlternateTitle(partyId: string, inventoryItemId: string): Promise<void> {
+  return sc(`/api/suppliers/${partyId}/alternate-titles${qs({ inventory_item_id: inventoryItemId })}`, { method: 'DELETE' })
+}
 
 /**
  * When a title can't be registered (VENDOR_MANAGEMENT.md §4.0), `reason` says
