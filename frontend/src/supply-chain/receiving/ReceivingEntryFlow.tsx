@@ -40,6 +40,11 @@
 //   Step 2 (ad hoc only): Supplier identification (#19)
 //   Step 3: Line item entry
 //   Step 4: Session summary → create PO + lines → redirect to wizard
+//     Before an ad hoc PO is created, its ISBNs are checked against open POs
+//     (any supplier). If any are still owed, staff are asked "Receive against
+//     KAL-xxxx?" first; going ahead needs a reason, saved in the PO notes
+//     (OpenPOOverlapPrompt). Titles staff already called a separate order on
+//     the ref_isbn / scan path are not asked about again.
 
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -65,6 +70,7 @@ import SupplierAccountPicker, { resolveAccountForLocation } from '../suppliers/S
 import SlipReconciliationView from '../receiving/SlipReconciliationView'
 import MultiPOSlipSession from '../receiving/MultiPOSlipSession'
 import RightSidebar from '../../components/RightSidebar'
+import OpenPOOverlapPrompt, { findOpenPOOverlap, separateOrderNote, type OverlapPO } from './OpenPOOverlapPrompt'
 
 // ---------------------------------------------------------------------------
 // Session types
@@ -1097,6 +1103,10 @@ export default function ReceivingEntryFlow() {
   const [newProductTargetKey, setNewProductTargetKey] = useState<string | null>(null)
   const [executing, setExecuting]         = useState(false)
   const [execError, setExecError]         = useState<string | null>(null)
+  // Open POs that still owe titles on the ad hoc PO about to be created.
+  const [overlap, setOverlap]             = useState<OverlapPO[] | null>(null)
+  // ISBNs staff already answered "separate order" for (OrderQuestion).
+  const [separateIsbns, setSeparateIsbns] = useState<Set<string>>(new Set())
   const navigate = useNavigate()
 
   const HQ_LOCATION_ID = 'gid://shopify/Location/40052293765'
@@ -1113,7 +1123,7 @@ export default function ReceivingEntryFlow() {
   }, [])
 
   const handleNoMatch = useCallback((poNumber: string) => {
-    setSupplierPrefill(null); setPrefillTitle(null)
+    setSupplierPrefill(null); setPrefillTitle(null); setSeparateIsbns(new Set())
     setSlipPoNumber(poNumber); setStep('supplier')
   }, [])
 
@@ -1134,6 +1144,7 @@ export default function ReceivingEntryFlow() {
   // Box is a separate order: start an ad hoc receipt with the title already on
   // it and the supplier pre-filled from the title's catalog party.
   const startSeparateOrder = useCallback(async (isbn: string, qty: number, product: VariantSearchResult | null, slipTitle = '') => {
+    setSeparateIsbns(new Set([isbn.replace(/[^0-9Xx]/g, '').toUpperCase()]))
     setLines([{
       _key: crypto.randomUUID(), isbn, quantity: qty, unit_cost: '',
       title_from_slip: product?.title ?? slipTitle,
@@ -1269,7 +1280,7 @@ export default function ReceivingEntryFlow() {
 
   // Called from RoutingConfirmStep when staff bypass PO matching entirely
   const handleRoutingOverrideAdHoc = useCallback(() => {
-    setSupplierPrefill(null); setPrefillTitle(null)
+    setSupplierPrefill(null); setPrefillTitle(null); setSeparateIsbns(new Set())
     setStep('supplier')
   }, [])
 
@@ -1379,12 +1390,21 @@ export default function ReceivingEntryFlow() {
 
   // ── Execute (ad hoc PO creation path) ───────────────────────────────────
 
-  const handleConfirm = useCallback(async () => {
+  // separateNote: set once staff have said the box is a separate order from
+  // the open POs carrying its titles. Until then a new ad hoc PO is checked first.
+  const handleConfirm = useCallback(async (separateNote?: string) => {
     setExecuting(true); setExecError(null)
     try {
       const activeLines     = lines.filter(l => l.resolution !== 'skipped')
       const primaryAccount  = supplierDetail?.accounts.find(a => a.is_primary && a.is_active) ?? supplierDetail?.accounts[0]
       if (!primaryAccount && !existingPO) throw new Error('No supplier account available — cannot create PO')
+
+      if (!existingPO && separateNote === undefined) {
+        const isbns = activeLines.map(l => l.isbn.replace(/[^0-9Xx]/g, '').toUpperCase()).filter(i => !separateIsbns.has(i))
+        let found: OverlapPO[] = []
+        try { found = await findOpenPOOverlap(isbns) } catch { /* check unavailable: don't block the receipt */ }
+        if (found.length > 0) { setOverlap(found); setExecuting(false); return }
+      }
 
       let poId = existingPO?.id ?? null
       if (!poId) {
@@ -1394,7 +1414,7 @@ export default function ReceivingEntryFlow() {
           is_ad_hoc:               true,
           ad_hoc_source:           'packing_slip',
           informal_ref:            slipPoNumber || undefined,
-          notes:                   'Created via receiving entry flow',
+          notes:                   ['Created via receiving entry flow', separateNote].filter(Boolean).join('\n'),
         })
         poId = po.id
       }
@@ -1414,7 +1434,7 @@ export default function ReceivingEntryFlow() {
       setExecError(e instanceof Error ? e.message : 'Failed to create PO')
       setExecuting(false)
     }
-  }, [lines, supplierDetail, existingPO, slipPoNumber, navigate])
+  }, [lines, supplierDetail, existingPO, slipPoNumber, separateIsbns, navigate])
 
   // ── Render ───────────────────────────────────────────────────────────────
 
@@ -1575,10 +1595,20 @@ export default function ReceivingEntryFlow() {
         </>
       )}
 
-      {step === 'summary' && (
+      {step === 'summary' && overlap && (
+        <OpenPOOverlapPrompt
+          overlaps={overlap}
+          totalTitles={lines.filter(l => l.resolution !== 'skipped').length}
+          busy={executing}
+          onReceiveAgainst={po => navigate(`/receiving/wizard?po=${po.po_id}`)}
+          onSeparate={reason => { const pos = overlap; setOverlap(null); void handleConfirm(separateOrderNote(pos, reason)) }}
+          onCancel={() => setOverlap(null)} />
+      )}
+
+      {step === 'summary' && !overlap && (
         <SummaryStep lines={lines} supplierDetail={supplierDetail} existingPO={existingPO}
           slipPoNumber={slipPoNumber} locationName={locationName}
-          onBack={() => setStep('lines')} onConfirm={handleConfirm}
+          onBack={() => setStep('lines')} onConfirm={() => { void handleConfirm() }}
           executing={executing} error={execError} />
       )}
 

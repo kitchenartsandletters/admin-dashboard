@@ -63,6 +63,13 @@
 // the backend exempts: they record stock that already arrived. A line refused
 // as product_not_orderable (e.g. a scanned title) shows the backend's message.
 //
+// Ad hoc POs record stock that already arrived, so before one is created we
+// check its ISBNs against open POs (any supplier). If titles are still owed on
+// an open PO, staff are asked "Receive against KAL-xxxx?" first; going ahead
+// ad hoc needs a reason, saved in the PO notes (receiving/OpenPOOverlapPrompt).
+// A PO number typed into the prefix or ref field also gets a "receive against
+// it" hint, because that is where staff have been typing the KAL number.
+//
 // Search lists (titles, B2B customers; suppliers in SupplierAccountPicker):
 // Up/Down + Enter pick from the keyboard, Escape closes the list before the
 // modal, and on touch screens the field scrolls up when results appear so the
@@ -84,6 +91,7 @@ import {
   discardPurchaseOrder,
   cancelPurchaseOrder,
   recordPOEntryEvents,
+  lookupPurchaseOrders,
   ScApiError,
   type POEntryEvent,
 } from '../../api/supplyChainApi'
@@ -97,6 +105,7 @@ import OrderImageScan, { type ScannedLine } from './OrderImageScan'
 import ModalShell from '../../components/ModalShell'
 import LineEntryModal from './LineEntryModal'
 import { useComboboxNav, useRevealOnTouch } from '../../components/comboboxNav'
+import OpenPOOverlapPrompt, { findOpenPOOverlap, separateOrderNote, type OverlapPO } from '../receiving/OpenPOOverlapPrompt'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -379,6 +388,31 @@ function VariantSearchRow({
 }
 
 // ---------------------------------------------------------------------------
+// TypedPOHint — an ad hoc PO whose prefix or ref is an existing KAL PO number.
+// ---------------------------------------------------------------------------
+
+function TypedPOHint({ po, onReceive }: { po: PurchaseOrder; onReceive: () => void }) {
+  const receivable = ['submitted', 'confirmed', 'partial'].includes(po.status)
+  return (
+    <div className="px-3 py-2.5 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 text-sm">
+      <p className="text-amber-900 dark:text-amber-100">
+        <span className="font-mono font-semibold">{po.po_number}</span> already exists
+        {po.supplier_name || po.account_label ? <> ({po.supplier_name ?? po.account_label}, {po.status})</> : <> ({po.status})</>}.
+        {receivable
+          ? <> If this box is that order, receive against it instead of making a new PO.</>
+          : <> It is {po.status === 'received' ? 'already fully received' : po.status}, so it can't be received against.</>}
+      </p>
+      {receivable && (
+        <button type="button" onClick={onReceive}
+          className="mt-2 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+          Receive against {po.po_number}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Individual line item row — abbreviated; edit happens in LineEntryModal.
 //
 // Edit / remove icons fade in on hover where there is a mouse. On touch
@@ -482,6 +516,9 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
   const [selectedDraftPO, setSelectedDraftPO] = useState<string | null>(null)
 
   const [isTest, setIsTest] = useState(false)
+  // Ad hoc overlap check: open POs that still owe titles on this ad hoc PO.
+  // Set by handleCreate; the prompt replaces the review until staff answer.
+  const [overlap, setOverlap] = useState<{ pos: OverlapPO[]; andSubmit: boolean } | null>(null)
 
   const navigate = useNavigate()
 
@@ -645,6 +682,30 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
     navigate(`/receiving/wizard?po=${poId}`)
   }
 
+  // Staff typed a KAL PO number into the prefix or ref field of an ad hoc PO
+  // (e.g. prefix "10292" → PO "10292-10296", Dec 2026). Look it up and offer
+  // to receive against it.
+  const [typedPO, setTypedPO] = useState<(PurchaseOrder & { typedIn: 'prefix' | 'ref' }) | null>(null)
+  useEffect(() => {
+    if (!isAdHoc) { setTypedPO(null); return }
+    const typed = ([['prefix', poNumberPrefix], ['ref', informalRef]] as const)
+      .map(([typedIn, v]) => ({ typedIn, n: v.trim().match(/^(?:KAL-?)?(\d{5})(?!\d)/i)?.[1] }))
+      .filter((x): x is { typedIn: 'prefix' | 'ref'; n: string } => !!x.n)
+    if (typed.length === 0) { setTypedPO(null); return }
+    let cancelled = false
+    const t = setTimeout(async () => {
+      for (const { typedIn, n } of typed) {
+        try {
+          const hits = await lookupPurchaseOrders({ poNumber: `KAL-${n}` })
+          const po = hits.find(h => h.po_number.toUpperCase() === `KAL-${n}` && !h.is_test)
+          if (po) { if (!cancelled) setTypedPO({ ...po, typedIn }); return }
+        } catch { /* no hint */ }
+      }
+      if (!cancelled) setTypedPO(null)
+    }, 400)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [isAdHoc, poNumberPrefix, informalRef])
+
   // Display order only — newest line first, so the line just added sits at the
   // top of the list and can be checked without scrolling to the bottom.
   //
@@ -733,17 +794,27 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
     }
   }
 
-  const handleCreate = async (andSubmit: boolean) => {
+  // separateNote: set once staff have said the box is a separate order from
+  // the open POs that carry its titles (OpenPOOverlapPrompt). Until then an ad
+  // hoc PO is checked against open POs first.
+  const handleCreate = async (andSubmit: boolean, separateNote?: string) => {
     if (!supplierSelection || !effectiveAccount || !destinationLocationId) return
     setBusy(true)
     setError(null)
+    if (isAdHoc && separateNote === undefined && lines.length > 0) {
+      try {
+        const pos = await findOpenPOOverlap(lines.map(l => l.isbn))
+        if (pos.length > 0) { setOverlap({ pos, andSubmit }); setBusy(false); return }
+      } catch { /* check unavailable: don't block the receipt */ }
+    }
+    const notes = [poNotes.trim(), separateNote].filter(Boolean).join('\n')
     try {
       const po = await createPurchaseOrder({
         supplier_account_id:     effectiveAccount.id,
         destination_location_id: destinationLocationId,
         ordered_at:              orderedAt  || undefined,
         expected_at:             expectedAt || undefined,
-        notes:                   poNotes.trim() || undefined,
+        notes:                   notes || undefined,
         po_number_prefix:        poNumberPrefix.trim() || undefined,
         is_ad_hoc:               isAdHoc,
         ad_hoc_source:           (adHocSource || undefined) as AdHocSource | undefined,
@@ -822,7 +893,7 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
       footer={
         <div className="flex items-center justify-between">
           <button type="button"
-            onClick={() => setStep(s => Math.max(1, s - 1) as 1 | 2 | 3)}
+            onClick={() => { setOverlap(null); setStep(s => Math.max(1, s - 1) as 1 | 2 | 3) }}
             disabled={step === 1 || busy}
             className="px-4 py-2 rounded-md border border-gray-300 dark:border-gray-600 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-30 transition-colors">
             Back
@@ -836,7 +907,7 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
                 Next
               </button>
             )}
-            {step === 3 && (
+            {step === 3 && !overlap && (
               <>
                 <button type="button" onClick={() => handleCreate(false)} disabled={busy}
                   className="px-4 py-2 rounded-md border border-gray-300 dark:border-gray-600 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50 transition-colors">
@@ -957,6 +1028,7 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
                       </div>
                     </div>
                   )}
+                  {isAdHoc && typedPO?.typedIn === 'ref' && <TypedPOHint po={typedPO} onReceive={() => { onClose(); navigate(`/receiving/wizard?po=${typedPO.id}`) }} />}
 
                   <div className="flex items-center justify-between rounded-md border dark:border-gray-700 px-3 py-2.5 bg-gray-50 dark:bg-gray-800/50">
                     <div>
@@ -1091,6 +1163,9 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
                   </button>
                 </div>
 
+                {isAdHoc && typedPO?.typedIn === 'prefix' && (
+                  <TypedPOHint po={typedPO} onReceive={() => { onClose(); navigate(`/receiving/wizard?po=${typedPO.id}`) }} />
+                )}
                 <div>
                   <Label>PO number prefix</Label>
                   <Input value={poNumberPrefix} maxLength={8}
@@ -1173,7 +1248,17 @@ export default function POBuilder({ onClose, onCreated, initialSupplier }: Props
               </div>
             )}
 
-            {step === 3 && (
+            {step === 3 && overlap && (
+              <OpenPOOverlapPrompt
+                overlaps={overlap.pos}
+                totalTitles={lines.length}
+                busy={busy}
+                onReceiveAgainst={po => { onClose(); navigate(`/receiving/wizard?po=${po.po_id}`) }}
+                onSeparate={reason => { const { pos, andSubmit } = overlap; setOverlap(null); void handleCreate(andSubmit, separateOrderNote(pos, reason)) }}
+                onCancel={() => setOverlap(null)} />
+            )}
+
+            {step === 3 && !overlap && (
               <div className="space-y-4">
                 {qtyOneLine && (
                   <div className="px-4 py-3 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 space-y-2">
