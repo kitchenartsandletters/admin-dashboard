@@ -239,6 +239,13 @@ function ExplainView({ e, labels, onRefresh, onReplace }: {
       </div>
 
       {s.found && !cat.catalogued && isbn && <RegisterAction isbn={isbn} onRegistered={onRefresh} />}
+      {/* Catalogued under another supplier than the vendor points to: the sync only moves a title
+          when its vendor changes, so offer the move here (same call as Register; the backend moves
+          the one active row to the vendor's account). */}
+      {s.found && cat.catalogued && isbn && res?.matches_catalogue === false && res.expected_account && (
+        <RegisterAction isbn={isbn} onRegistered={onRefresh}
+          moveTo={`${res.expected_account.party_name ?? 'the vendor’s supplier'}, account ${res.expected_account.label ?? ''}`.trim()} />
+      )}
 
       {e.chain && <ChainPanels chain={e.chain} noReturnsMessage={noReturns} onOpenSupplier={openSupplier} />}
 
@@ -311,7 +318,7 @@ function BarcodeRow({ b, labels }: { b: Barcode; labels: Record<string, string> 
 // Register (the old box's call)
 // ---------------------------------------------------------------------------
 
-function RegisterAction({ isbn, onRegistered }: { isbn: string; onRegistered: () => void }) {
+function RegisterAction({ isbn, onRegistered, moveTo }: { isbn: string; onRegistered: () => void; moveTo?: string }) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<ShopifyLookupResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -333,10 +340,14 @@ function RegisterAction({ isbn, onRegistered }: { isbn: string; onRegistered: ()
   return (
     <div className="px-3 py-3 rounded border border-gray-200 dark:border-gray-700 space-y-2">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-gray-600 dark:text-gray-300">This title is in Shopify but not in the catalog, so the PO builder and receiving can’t find it.</p>
+        <p className="text-xs text-gray-600 dark:text-gray-300">
+          {moveTo
+            ? <>Move this title to {moveTo}, where its vendor says it belongs? POs for that supplier will then find it.</>
+            : 'This title is in Shopify but not in the catalog, so the PO builder and receiving can’t find it.'}
+        </p>
         <button type="button" onClick={register} disabled={busy}
           className="shrink-0 px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50">
-          {busy ? 'Registering…' : 'Register'}
+          {busy ? (moveTo ? 'Moving…' : 'Registering…') : (moveTo ? 'Move' : 'Register')}
         </button>
       </div>
       {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
@@ -351,7 +362,9 @@ function RegisterAction({ isbn, onRegistered }: { isbn: string; onRegistered: ()
         </div>
       )}
       {result?.registered && (
-        <p className="text-xs text-green-700 dark:text-green-300">✓ Registered. It will now appear in PO builder and receiving searches.</p>
+        <p className="text-xs text-green-700 dark:text-green-300">
+          {moveTo ? `✓ Moved to ${moveTo}.` : '✓ Registered. It will now appear in PO builder and receiving searches.'}
+        </p>
       )}
     </div>
   )
