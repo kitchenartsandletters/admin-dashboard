@@ -39,6 +39,15 @@ export interface RowFields {
   excludedImages: string[]
 }
 
+export interface CreatedDraft {
+  adminUrl: string | null
+  problems: string[]
+  /** Missing on drafts made before imprints were saved. */
+  inventoryItemId?: string | null
+  imprintSaved?: boolean
+  imprintError?: string | null
+}
+
 export interface ImportRow {
   isbn13: string
   status: LookupStatus
@@ -56,7 +65,7 @@ export interface ImportRow {
   selected: boolean
   /** How sure the vendor suggestion is; null once staff have set it. */
   vendorGuess: 'likely' | 'unsure' | null
-  created: { adminUrl: string | null; problems: string[] } | null
+  created: CreatedDraft | null
   createError: string | null
 }
 
@@ -236,6 +245,12 @@ const STEP_PROBLEM: Record<string, string> = {
   inventoryItemUpdate: 'Weight not set',
   inventoryActivate: 'Not stocked at Kitchen Arts & Letters',
   productCreateMedia: 'Images not attached',
+}
+
+/** A draft whose imprint supply-chain-service doesn't have yet. */
+export function needsImprint(row: ImportRow): boolean {
+  // No publisher and a known parent field means Edelweiss was asked and has none.
+  return !!row.created && !row.created.imprintSaved && (!!row.publisher || row.parentPublisher == null)
 }
 
 /** Plain-language list of what didn't work on a product that was created. */

@@ -15,11 +15,12 @@ import {
 import { findProfile, orderingProfile, useSupplierProfiles } from '../../hooks/useSupplierProfiles'
 import CollectionPicker from './CollectionPicker'
 import ImportRowModal from './ImportRowModal'
+import { saveImprint } from './saveImprint'
 import { suggestVendor } from './suggestVendor'
 import { supplierFor, usePublisherSuppliers } from './usePublisherSuppliers'
 import {
   BINDINGS, FIELD_LABEL, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable,
-  mergeLookup, missingFields, newRow, parseIsbns, stepProblems,
+  mergeLookup, missingFields, needsImprint, newRow, parseIsbns, stepProblems,
   type FieldKey, type ImportRow, type ParsedIsbns, type RowFields,
 } from './importRows'
 
@@ -70,6 +71,8 @@ export default function PreorderImport() {
   const [confirming, setConfirming] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [writing, setWriting] = useState<{ done: number; total: number } | null>(null)
+  /** Titles whose imprint is being sent. */
+  const [sending, setSending] = useState<Set<string>>(new Set())
   const [collections, setCollections] = useState<Collection[]>([])
   const [collectionsError, setCollectionsError] = useState<string | null>(null)
 
@@ -287,6 +290,23 @@ export default function PreorderImport() {
   const chosen = rows.filter(r => r.selected && isEditable(r))
   const ready = chosen.filter(r => missingFields(r.fields!, supplierNames).length === 0)
 
+  const sendImprint = async (row: ImportRow) => {
+    setSending(prev => new Set(prev).add(row.isbn13))
+    try {
+      patchRow(row.isbn13, await saveImprint(row))
+    } catch (e) {
+      patchRow(row.isbn13, {
+        created: { ...row.created!, imprintError: e instanceof ScApiError ? e.text : message(e) },
+      })
+    } finally {
+      setSending(prev => new Set([...prev].filter(i => i !== row.isbn13)))
+    }
+  }
+
+  const sendImprints = async (batch: ImportRow[]) => {
+    for (const row of batch) await sendImprint(row)
+  }
+
   const write = async () => {
     setConfirming(false)
     const batch = ready
@@ -296,9 +316,12 @@ export default function PreorderImport() {
         const result = await createRow(createPayload(row, seasonTag, includeInteriors))
         const problems = stepProblems(result.steps)
         if (result.ok) {
-          patchRow(row.isbn13, {
-            selected: false, createError: null, created: { adminUrl: result.admin_url, problems },
-          })
+          const draft: ImportRow = {
+            ...row, selected: false, createError: null,
+            created: { adminUrl: result.admin_url, problems, inventoryItemId: result.inventory_item_id },
+          }
+          patchRow(row.isbn13, draft)
+          if (needsImprint(draft)) await sendImprint(draft)
         } else {
           patchRow(row.isbn13, { selected: false, createError: problems.join('. ') || 'Shopify refused it' })
         }
@@ -322,6 +345,7 @@ export default function PreorderImport() {
   const open = rows.find(r => r.isbn13 === openIsbn && r.fields)
   const selectable = rows.filter(isEditable)
   const noParent = selectable.filter(r => r.parentPublisher == null)
+  const unsent = rows.filter(needsImprint)
   const pickingRows = selectable.filter(r => picking?.includes(r.isbn13))
 
   return (
@@ -412,6 +436,12 @@ export default function PreorderImport() {
                 Check the publisher again for {noParent.length} title{noParent.length === 1 ? '' : 's'}
               </button>
             )}
+            {!busy && !writing && unsent.length > 0 && (
+              <button onClick={() => void sendImprints(unsent)} disabled={sending.size > 0}
+                      className="text-blue-600 hover:underline disabled:opacity-40">
+                Save the imprint for {unsent.length} draft{unsent.length === 1 ? '' : 's'}
+              </button>
+            )}
             <div className="ml-auto flex items-center gap-3">
               {chosen.length > 0 && (
                 <button onClick={() => setPicking(chosen.map(r => r.isbn13))} disabled={!!writing}
@@ -476,7 +506,8 @@ export default function PreorderImport() {
                                  onRemember={() => void rememberSupplier(row.isbn13, row.publisher, row.fields!.vendor)}
                                  onCollections={() => setPicking([row.isbn13])}
                                  onOpen={() => setOpenIsbn(row.isbn13)} />
-                  : <StatusRow key={row.isbn13} row={row} />)}
+                  : <StatusRow key={row.isbn13} row={row} sending={sending.has(row.isbn13)}
+                               locked={!!writing || sending.size > 0} onSaveImprint={() => void sendImprint(row)} />)}
               </tbody>
             </table>
           </div>
@@ -558,6 +589,11 @@ export default function PreorderImport() {
             </div>
           )}>
           <p className="text-sm">Your edits here are lost. Drafts already created in Shopify stay.</p>
+          {unsent.length > 0 && (
+            <p className="mt-2 text-sm text-amber-600 dark:text-amber-400">
+              {unsent.length} draft{unsent.length === 1 ? ' has' : 's have'} no saved imprint yet. Save {unsent.length === 1 ? 'it' : 'them'} before clearing.
+            </p>
+          )}
         </ModalShell>
       )}
     </div>
@@ -721,7 +757,9 @@ const STATUS_TEXT: Partial<Record<ImportRow['status'], string>> = {
 }
 
 /** A title with nothing to edit: waiting, failed, already in Shopify, or created. */
-function StatusRow({ row }: { row: ImportRow }) {
+function StatusRow({ row, sending, locked, onSaveImprint }: {
+  row: ImportRow; sending: boolean; locked: boolean; onSaveImprint: () => void
+}) {
   const links = row.created?.adminUrl
     ? [{ product_id: 'created', title: row.fields?.title ?? row.isbn13, status: 'DRAFT', admin_url: row.created.adminUrl }]
     : row.existing
@@ -747,6 +785,16 @@ function StatusRow({ row }: { row: ImportRow }) {
         {row.created && row.created.problems.length > 0 && (
           <div className="text-xs text-amber-600 dark:text-amber-400">Fix in Shopify: {row.created.problems.join('. ')}</div>
         )}
+        {sending
+          ? <div className="text-xs">Saving the imprint…</div>
+          : needsImprint(row) && (
+            <div className="text-xs text-amber-600 dark:text-amber-400">
+              Imprint not saved{row.created!.imprintError && `: ${row.created!.imprintError}`}.{' '}
+              <button onClick={onSaveImprint} disabled={locked} className="text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-40">
+                {row.created!.imprintError ? 'Retry' : 'Save it'}
+              </button>
+            </div>
+          )}
       </td>
     </tr>
   )
