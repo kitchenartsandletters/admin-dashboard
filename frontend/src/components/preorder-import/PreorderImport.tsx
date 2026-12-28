@@ -333,7 +333,7 @@ export default function PreorderImport() {
           </datalist>
 
           <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900">
-            <table className="w-full min-w-[1400px] text-sm">
+            <table className="w-full min-w-[1560px] text-sm">
               <thead>
                 <tr className="text-left text-xs text-gray-500 dark:text-gray-400 border-b dark:border-gray-700">
                   <th className="p-2 w-8">
@@ -529,7 +529,7 @@ function EditableRow({
       </td>
       <td className="p-2">
         <select value={f.binding} disabled={locked} aria-label={`binding for ${row.isbn13}`}
-                onChange={e => onChange({ binding: e.target.value })} className={`${cell} ${tone(bad('binding'))}`}>
+                onChange={e => onChange({ binding: e.target.value })} className={`${cell} min-w-32 ${tone(bad('binding'))}`}>
           <option value="">Choose</option>
           {BINDINGS.map(b => <option key={b}>{b}</option>)}
         </select>
