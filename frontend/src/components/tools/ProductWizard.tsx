@@ -4,6 +4,7 @@
 
 import { useState } from "react"
 import { ExternalLink, X, CheckCircle, XCircle, Loader } from "lucide-react"
+import { useVendorCodes } from "../../hooks/useVendorCodes"
 
 const EW_BASE = import.meta.env.VITE_EDELWEISS_SERVICE_URL as string
 const EW_KEY  = import.meta.env.VITE_EDELWEISS_ADMIN_KEY as string
@@ -46,21 +47,6 @@ interface ProductCreateResponse {
   shopify_admin_url: string | null
   steps: StepResult[]
 }
-
-// ── Vendor options (update to match your supplier_parties) ────────────────────
-
-const VENDOR_OPTIONS = [
-  { code: "RDH",   label: "Penguin Random House" },
-  { code: "UCHI",  label: "University of Chicago Press" },
-  { code: "HBGUSA",label: "Hachette Book Group" },
-  { code: "SCHB",  label: "Scholastic" },
-  { code: "HS",    label: "HarperCollins" },
-  { code: "SS",    label: "Simon & Schuster" },
-  { code: "MACM",  label: "Macmillan Publishers" },
-  { code: "NORW",  label: "W. W. Norton" },
-  { code: "UCAL",  label: "University of California Press" },
-  { code: "UCOL",  label: "Columbia University Press" },
-]
 
 const LANGUAGE_OPTIONS = [
   { tag: "Ln_En", label: "English" },
@@ -146,7 +132,6 @@ interface WizardState {
   weight: string
   inventoryPolicy: "DENY" | "CONTINUE"
   languageTag: string
-  unitCost: string
 }
 
 export default function ProductWizard({
@@ -163,11 +148,11 @@ export default function ProductWizard({
     weight:          record.weight_lbs ? String(record.weight_lbs) : "",
     inventoryPolicy: "DENY",
     languageTag:     "Ln_En",
-    unitCost:        "",
   })
   const [submitting, setSubmitting]   = useState(false)
   const [result, setResult]           = useState<ProductCreateResponse | null>(null)
   const [error, setError]             = useState<string | null>(null)
+  const { vendors, error: vendorsError } = useVendorCodes()
 
   const set = (k: keyof WizardState) => (v: string) =>
     setForm(p => ({ ...p, [k]: v }))
@@ -193,7 +178,6 @@ export default function ProductWizard({
           weight_lbs:       form.weight ? parseFloat(form.weight) : null,
           inventory_policy: form.inventoryPolicy,
           language_tag:     form.languageTag,
-          unit_cost:        form.unitCost || null,
         }),
       })
       if (!resp.ok) {
@@ -298,13 +282,16 @@ export default function ProductWizard({
                              dark:text-white focus:ring-2 focus:ring-blue-500/20 outline-none"
                 >
                   <option value="">Select vendor…</option>
-                  {VENDOR_OPTIONS.map(v => (
-                    <option key={v.code} value={v.code}>{v.label} ({v.code})</option>
+                  {vendors.map(v => (
+                    <option key={v.code} value={v.code}>{v.name} ({v.code})</option>
                   ))}
                 </select>
                 <p className="mt-1 text-xs text-gray-400">
                   Sets the Shopify Vendor field (e.g. "RDH" not full name)
                 </p>
+                {vendorsError && (
+                  <p className="mt-1 text-xs text-red-600">Vendors didn't load: {vendorsError}</p>
+                )}
               </div>
 
               {/* Price */}
@@ -389,24 +376,6 @@ export default function ProductWizard({
                 </select>
               </div>
 
-              {/* Unit cost */}
-              <div>
-                <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                  Unit cost <span className="text-gray-400 font-normal">(optional)</span>
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
-                  <input
-                    type="number" step="0.01" min="0"
-                    value={form.unitCost}
-                    onChange={e => set("unitCost")(e.target.value)}
-                    placeholder="15.00"
-                    className="w-full pl-7 pr-3 py-2 border rounded text-sm dark:bg-gray-800 dark:border-gray-600
-                               dark:text-white focus:ring-2 focus:ring-blue-500/20 outline-none"
-                  />
-                </div>
-                <p className="mt-1 text-xs text-gray-400">What KAL pays per copy</p>
-              </div>
             </div>
           )}
 
@@ -433,7 +402,6 @@ export default function ProductWizard({
                   <FieldRow label="Pub date tag" value={pubDateDisplay(record.pub_date)} mono />
                   <FieldRow label="Language"  value={`${LANGUAGE_OPTIONS.find(l => l.tag === form.languageTag)?.label} (${form.languageTag})`} />
                   <FieldRow label="Status"    value="DRAFT" mono />
-                  {form.unitCost && <FieldRow label="Unit cost" value={`$${form.unitCost}`} />}
                 </div>
               </div>
 

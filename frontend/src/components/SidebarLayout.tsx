@@ -28,6 +28,7 @@ const navItems = [
       { label: 'Release Management', path: '/preorders/release', roles: ['admin', 'editor'] },
       { label: 'Shipping Profiles', path: '/preorders/shipping', roles: ['admin', 'editor'] },
       { label: 'Order Tagging', path: '/preorders/tagging', roles: ['admin', 'editor'] },
+      { label: 'Import', path: '/preorders/import', roles: ['admin', 'editor'] },
     ]
   },
   { label: 'Backorders', path: '/backorders', roles: ['admin', 'editor', 'user'] },

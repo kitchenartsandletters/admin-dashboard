@@ -1,0 +1,592 @@
+// PreorderImport.tsx
+// Bulk preorder import: a CSV of ISBNs in, Edelweiss looks each one up, staff
+// edit the table, approved rows become Shopify drafts.
+//
+// Work in progress is kept in localStorage, so a refresh loses nothing. The
+// lookup itself runs in edelweiss-service and carries on if this page closes.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ExternalLink, Loader, Upload } from 'lucide-react'
+import ModalShell from '../ModalShell'
+import {
+  ImportApiError, cancelLookup, createRow, fetchCollections, fetchLookup, startLookup, type Collection,
+} from '../../api/preorderImportApi'
+import { useVendorCodes } from '../../hooks/useVendorCodes'
+import ImportRowModal from './ImportRowModal'
+import { suggestVendor } from './suggestVendor'
+import {
+  BINDINGS, FIELD_LABEL, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable,
+  mergeLookup, missingFields, newRow, parseIsbns, stepProblems,
+  type FieldKey, type ImportRow, type ParsedIsbns, type RowFields,
+} from './importRows'
+
+const STORAGE_KEY = 'preorder-import-v1'
+const POLL_MS = 3000
+const SAVE_DELAY_MS = 400
+
+interface Saved {
+  rows: ImportRow[]
+  jobId: string | null
+  seasonTag: string | null
+  includeInteriors: boolean
+}
+
+function load(): Saved {
+  const empty: Saved = { rows: [], jobId: null, seasonTag: null, includeInteriors: false }
+  try {
+    return { ...empty, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') }
+  } catch {
+    return empty
+  }
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const unanswered = (r: ImportRow) => !r.fields && (r.status === 'pending' || r.status === 'working')
+
+const cell = `w-full px-2 py-1.5 border rounded text-sm bg-white dark:bg-gray-800 dark:text-white
+  focus:ring-2 focus:ring-blue-500/20 outline-none disabled:opacity-60`
+const tone = (bad: boolean, unsure = false) =>
+  bad ? 'border-red-400 dark:border-red-600'
+    : unsure ? 'border-amber-400 dark:border-amber-500'
+      : 'border-gray-200 dark:border-gray-700'
+
+export default function PreorderImport() {
+  const [initial] = useState(load)
+  const [rows, setRows] = useState<ImportRow[]>(initial.rows)
+  const [jobId, setJobId] = useState<string | null>(initial.jobId)
+  // null until staff type one; the guess is used meanwhile.
+  const [typedSeason, setTypedSeason] = useState<string | null>(initial.seasonTag)
+  const [includeInteriors, setIncludeInteriors] = useState(initial.includeInteriors)
+
+  const [parsed, setParsed] = useState<ParsedIsbns | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [openIsbn, setOpenIsbn] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [writing, setWriting] = useState<{ done: number; total: number } | null>(null)
+  const [collections, setCollections] = useState<Collection[]>([])
+  const [collectionsError, setCollectionsError] = useState<string | null>(null)
+
+  const { vendors, error: vendorsError } = useVendorCodes()
+  const vendorCodes = useMemo(() => new Set(vendors.map(v => v.code)), [vendors])
+  const seasonTag = typedSeason ?? guessSeasonTag(rows)
+  const today = new Date().toLocaleDateString('en-CA')     // YYYY-MM-DD, local time
+
+  const patchRow = useCallback((isbn: string, patch: Partial<ImportRow>) => {
+    setRows(prev => prev.map(r => (r.isbn13 === isbn ? { ...r, ...patch } : r)))
+  }, [])
+
+  const patchFields = useCallback((isbn: string, patch: Partial<RowFields>) => {
+    setRows(prev => prev.map(r => r.isbn13 === isbn && r.fields
+      ? {
+          ...r, createError: null, fields: { ...r.fields, ...patch },
+          vendorGuess: 'vendor' in patch ? null : r.vendorGuess,
+        }
+      : r))
+  }, [])
+
+  // ── Keep work across refreshes ──
+  const [saveFailed, setSaveFailed] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const saved: Saved = { rows, jobId, seasonTag: typedSeason, includeInteriors }
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saved))
+        setSaveFailed(false)
+      } catch {
+        setSaveFailed(true)
+      }
+    }, SAVE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [rows, jobId, typedSeason, includeInteriors])
+
+  useEffect(() => {
+    fetchCollections().then(setCollections).catch(e => setCollectionsError(message(e)))
+  }, [])
+
+  // ── Lookup ──
+  const lookup = useCallback(async (isbns: string[]) => {
+    if (!isbns.length) return
+    setStarting(true)
+    setError(null)
+    try {
+      const job = await startLookup(isbns)
+      setRows(prev => mergeLookup(prev, job.rows))
+      setJobId(job.job_id)
+    } catch (e) {
+      setJobId(null)
+      setError(`The lookup didn't start: ${message(e)}`)
+    } finally {
+      setStarting(false)
+    }
+  }, [])
+
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
+
+  useEffect(() => {
+    if (!jobId) return
+    let live = true
+    let timer = 0
+    const poll = async () => {
+      try {
+        const job = await fetchLookup(jobId)
+        if (!live) return
+        setError(null)
+        setRows(prev => mergeLookup(prev, job.rows))
+        if (job.done) { setJobId(null); return }
+      } catch (e) {
+        if (!live) return
+        if (e instanceof ImportApiError && e.status === 404) {
+          // The service restarted. Finished titles come back from its cache.
+          void lookup(rowsRef.current.filter(unanswered).map(r => r.isbn13))
+          setJobId(null)
+          return
+        }
+        setError(`Lost touch with the lookup, still trying: ${message(e)}`)
+      }
+      timer = window.setTimeout(poll, POLL_MS)
+    }
+    void poll()
+    return () => { live = false; window.clearTimeout(timer) }
+  }, [jobId, lookup])
+
+  // ── Vendor suggestions, once per title ──
+  const asked = useRef(new Set<string>())
+  useEffect(() => {
+    for (const r of rows) {
+      if (!isEditable(r) || r.fields!.vendor || asked.current.has(r.isbn13)) continue
+      asked.current.add(r.isbn13)
+      suggestVendor(r.isbn13)
+        .then(s => {
+          if (!s) return
+          setRows(prev => prev.map(x => x.isbn13 === r.isbn13 && x.fields && !x.fields.vendor
+            ? { ...x, vendorGuess: s.sure ? 'likely' : 'unsure', fields: { ...x.fields, vendor: s.code } }
+            : x))
+        })
+        .catch(() => { /* No suggestion: staff choose the vendor. */ })
+    }
+  }, [rows])
+
+  // ── Actions ──
+  const readFile = async (file: File | undefined) => {
+    if (!file) return
+    setError(null)
+    const result = parseIsbns(await file.text())
+    setParsed(result)
+    const known = new Set(rowsRef.current.map(r => r.isbn13))
+    const fresh = result.isbns.filter(i => !known.has(i))
+    if (!fresh.length) return
+    setRows(prev => [...prev, ...fresh.map(newRow)])
+    await lookup([...rowsRef.current.filter(unanswered).map(r => r.isbn13), ...fresh])
+  }
+
+  const retry = (isbns: string[]) => {
+    setRows(prev => prev.map(r => (isbns.includes(r.isbn13) ? { ...r, status: 'pending', error: null } : r)))
+    void lookup(isbns)
+  }
+
+  const setSigned = (row: ImportRow, signed: boolean) => {
+    const signedBooks = collections.find(c => c.title.trim().toLowerCase() === 'signed books')?.id
+    const others = row.fields!.collectionIds.filter(id => id !== signedBooks)
+    patchFields(row.isbn13, {
+      signed, collectionIds: signed && signedBooks ? [...others, signedBooks] : others,
+    })
+  }
+
+  const clearAll = () => {
+    if (jobId) void cancelLookup(jobId).catch(() => {})
+    asked.current.clear()
+    setRows([]); setJobId(null); setParsed(null); setTypedSeason(null); setError(null)
+  }
+
+  const chosen = rows.filter(r => r.selected && isEditable(r))
+  const ready = chosen.filter(r => missingFields(r.fields!).length === 0)
+
+  const write = async () => {
+    setConfirming(false)
+    const batch = ready
+    setWriting({ done: 0, total: batch.length })
+    for (const [i, row] of batch.entries()) {
+      try {
+        const result = await createRow(createPayload(row, seasonTag, includeInteriors))
+        const problems = stepProblems(result.steps)
+        if (result.ok) {
+          patchRow(row.isbn13, {
+            selected: false, createError: null, created: { adminUrl: result.admin_url, problems },
+          })
+        } else {
+          patchRow(row.isbn13, { selected: false, createError: problems.join('. ') || 'Shopify refused it' })
+        }
+      } catch (e) {
+        if (e instanceof ImportApiError && e.status === 409) {
+          patchRow(row.isbn13, { selected: false, status: 'exists', existing: e.existing })
+        } else {
+          patchRow(row.isbn13, { selected: false, createError: message(e) })
+        }
+      }
+      setWriting({ done: i + 1, total: batch.length })
+    }
+    setWriting(null)
+  }
+
+  // ── Render ──
+  const answered = rows.filter(r => !unanswered(r)).length
+  const failed = rows.filter(r => r.status === 'error' && !r.fields)
+  const created = rows.filter(r => r.created).length
+  const busy = !!jobId || starting
+  const open = rows.find(r => r.isbn13 === openIsbn && r.fields)
+  const selectable = rows.filter(isEditable)
+
+  return (
+    <div className="px-4 sm:px-6 py-8">
+      <div className="mb-6">
+        <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100">Preorder Import</h1>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+          Upload a CSV of ISBNs, edit what Edelweiss returns, then create Shopify drafts.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-4 mb-4">
+        <label className={`inline-flex items-center gap-2 px-4 py-2 rounded text-sm font-medium text-white
+                          ${busy || writing ? 'bg-blue-600/50' : 'bg-blue-600 hover:bg-blue-700 cursor-pointer'}`}>
+          <Upload className="w-4 h-4" /> {rows.length ? 'Add another CSV' : 'Choose CSV'}
+          <input type="file" accept=".csv,.txt,text/csv,text/plain" className="sr-only"
+                 disabled={busy || !!writing}
+                 onChange={e => { void readFile(e.target.files?.[0]); e.target.value = '' }} />
+        </label>
+        {rows.length > 0 && (
+          <>
+            <label className="text-xs text-gray-600 dark:text-gray-400">
+              Season tag
+              <input value={seasonTag} onChange={e => setTypedSeason(e.target.value)} disabled={!!writing}
+                     placeholder="e.g. ws-2027-preorder"
+                     className={`${cell} ${tone(false)} mt-1 !w-52 block`} />
+            </label>
+            <label className="inline-flex items-center gap-2 pb-2 text-sm text-gray-700 dark:text-gray-300">
+              <input type="checkbox" checked={includeInteriors} disabled={!!writing}
+                     onChange={e => setIncludeInteriors(e.target.checked)} />
+              Include interior images
+            </label>
+            <button onClick={() => setClearing(true)} disabled={!!writing}
+                    className="ml-auto pb-2 text-sm text-gray-500 hover:underline disabled:opacity-50">
+              Clear list
+            </button>
+          </>
+        )}
+      </div>
+
+      {error && <Notice kind="error">{error}</Notice>}
+      {saveFailed && (
+        <Notice kind="warn">This browser couldn't save your edits. Keep this page open until you're done.</Notice>
+      )}
+      {vendorsError && <Notice kind="warn">The vendor list didn't load, so codes can't be checked: {vendorsError}</Notice>}
+      {parsed && (parsed.problems.length > 0 || parsed.duplicates > 0 || parsed.isbns.length === 0) && (
+        <Notice kind="warn">
+          {parsed.isbns.length} ISBN{parsed.isbns.length === 1 ? '' : 's'} read
+          {parsed.duplicates > 0 && `, ${parsed.duplicates} repeated`}.
+          {parsed.problems.map(p => <div key={p.line}>Line {p.line} ({p.text}): {p.reason}</div>)}
+        </Notice>
+      )}
+
+      {rows.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3 text-sm text-gray-600 dark:text-gray-400">
+            {busy ? (
+              <span className="inline-flex items-center gap-2" role="status">
+                <Loader className="w-4 h-4 animate-spin" />
+                Looking up {answered} of {rows.length}. You can edit titles as they arrive.
+              </span>
+            ) : (
+              <span role="status">
+                {rows.length} title{rows.length === 1 ? '' : 's'}{created > 0 && `, ${created} created`}
+              </span>
+            )}
+            {!busy && failed.length > 0 && (
+              <button onClick={() => retry(failed.map(r => r.isbn13))} className="text-blue-600 hover:underline">
+                Retry {failed.length} failed
+              </button>
+            )}
+            {!busy && rows.some(unanswered) && (
+              <button onClick={() => retry(rows.filter(unanswered).map(r => r.isbn13))}
+                      className="text-blue-600 hover:underline">
+                Look up the remaining {rows.filter(unanswered).length}
+              </button>
+            )}
+            <div className="ml-auto flex items-center gap-3">
+              {chosen.length > ready.length && (
+                <span className="text-red-600 dark:text-red-400">
+                  {chosen.length - ready.length} selected need{chosen.length - ready.length === 1 ? 's' : ''} details
+                </span>
+              )}
+              <button onClick={() => setConfirming(true)} disabled={!ready.length || !!writing}
+                      className="px-4 py-2 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-40">
+                {writing ? `Creating ${Math.min(writing.done + 1, writing.total)} of ${writing.total}…`
+                  : `Create ${ready.length} draft${ready.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </div>
+
+          <datalist id="import-vendors">
+            {vendors.map(v => <option key={v.code} value={v.code}>{v.name}</option>)}
+          </datalist>
+
+          <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900">
+            <table className="w-full min-w-[1560px] text-sm">
+              <thead>
+                <tr className="text-left text-xs text-gray-500 dark:text-gray-400 border-b dark:border-gray-700">
+                  <th className="p-2 w-8">
+                    <input type="checkbox" aria-label="Select all titles" disabled={!selectable.length || !!writing}
+                           checked={selectable.length > 0 && selectable.every(r => r.selected)}
+                           onChange={e => {
+                             const selected = e.target.checked
+                             setRows(prev => prev.map(r => (isEditable(r) ? { ...r, selected } : r)))
+                           }} />
+                  </th>
+                  <th className="p-2 w-44">Images</th>
+                  <th className="p-2 w-[24%]">Title</th>
+                  <th className="p-2 w-[15%]">Author</th>
+                  <th className="p-2 w-28">Vendor</th>
+                  <th className="p-2 w-24">Price</th>
+                  <th className="p-2 w-36">Pub date</th>
+                  <th className="p-2 w-36">Binding</th>
+                  <th className="p-2 w-20">Weight, lb</th>
+                  <th className="p-2 w-14">Signed</th>
+                  <th className="p-2 w-24" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                {rows.map(row => row.fields && isEditable(row)
+                  ? <EditableRow key={row.isbn13} row={row} fields={row.fields} today={today}
+                                 includeInteriors={includeInteriors} locked={!!writing}
+                                 vendorCodes={vendorCodes}
+                                 onSelect={selected => patchRow(row.isbn13, { selected })}
+                                 onChange={patch => patchFields(row.isbn13, patch)}
+                                 onSigned={signed => setSigned(row, signed)}
+                                 onOpen={() => setOpenIsbn(row.isbn13)} />
+                  : <StatusRow key={row.isbn13} row={row} />)}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {open && isEditable(open) && (
+        <ImportRowModal row={open} seasonTag={seasonTag} includeInteriors={includeInteriors}
+                        collections={collections} collectionsError={collectionsError}
+                        onChange={patch => patchFields(open.isbn13, patch)}
+                        onClose={() => setOpenIsbn(null)} />
+      )}
+
+      {confirming && (
+        <ModalShell
+          title={`Create ${ready.length} draft${ready.length === 1 ? '' : 's'} in Shopify?`}
+          onClose={() => setConfirming(false)}
+          footer={({ requestClose }) => (
+            <div className="flex justify-end gap-3">
+              <button onClick={requestClose} className="px-4 py-2 rounded border dark:border-gray-700 text-sm">Cancel</button>
+              <button onClick={() => void write()}
+                      className="px-4 py-2 rounded bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium">
+                Create drafts
+              </button>
+            </div>
+          )}
+        >
+          <div className="space-y-3 text-sm">
+            <p>
+              Drafts aren't visible to customers. Each one sells when out of stock and gets the Preorder collection
+              {seasonTag.trim() ? <> and the <strong>{seasonTag.trim()}</strong> tag.</> : '. No season tag is set.'}
+            </p>
+            <ul className="divide-y dark:divide-gray-800">
+              {ready.map(r => {
+                const notes = cautions(r, today)
+                const unsure = r.vendorGuess === 'unsure'
+                  || (vendorCodes.size > 0 && !vendorCodes.has(r.fields!.vendor.trim()))
+                return (
+                  <li key={r.isbn13} className="py-1.5">
+                    <div className="flex justify-between gap-3">
+                      <span className="truncate">{r.fields!.title}</span>
+                      <span className={`shrink-0 ${unsure ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500'}`}>
+                        {r.fields!.vendor}{unsure && ' (check)'} · ${r.fields!.price}
+                      </span>
+                    </div>
+                    {notes.length > 0 && <p className="text-xs text-amber-600 dark:text-amber-400">{notes.join('. ')}</p>}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </ModalShell>
+      )}
+
+      {clearing && (
+        <ModalShell title="Clear this list?" size="sm" onClose={() => setClearing(false)}
+          footer={({ requestClose }) => (
+            <div className="flex justify-end gap-3">
+              <button onClick={requestClose} className="px-4 py-2 rounded border dark:border-gray-700 text-sm">Keep it</button>
+              <button onClick={() => { clearAll(); requestClose() }}
+                      className="px-4 py-2 rounded bg-red-600 hover:bg-red-700 text-white text-sm font-medium">Clear list</button>
+            </div>
+          )}>
+          <p className="text-sm">Your edits here are lost. Drafts already created in Shopify stay.</p>
+        </ModalShell>
+      )}
+    </div>
+  )
+}
+
+// ── Pieces ───────────────────────────────────────────────────────────────────
+
+function Notice({ kind, children }: { kind: 'error' | 'warn'; children: React.ReactNode }) {
+  return (
+    <div role="alert" className={`mb-4 px-4 py-3 rounded border text-sm ${kind === 'error'
+      ? 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300'
+      : 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300'}`}>
+      {children}
+    </div>
+  )
+}
+
+interface EditableRowProps {
+  row: ImportRow
+  fields: RowFields
+  today: string
+  includeInteriors: boolean
+  locked: boolean
+  vendorCodes: Set<string>
+  onSelect: (selected: boolean) => void
+  onChange: (patch: Partial<RowFields>) => void
+  onSigned: (signed: boolean) => void
+  onOpen: () => void
+}
+
+function EditableRow({
+  row, fields: f, today, includeInteriors, locked, vendorCodes, onSelect, onChange, onSigned, onOpen,
+}: EditableRowProps) {
+  const missing = missingFields(f)
+  const bad = (k: FieldKey) => missing.includes(k)
+  const unknownVendor = !!f.vendor.trim() && vendorCodes.size > 0 && !vendorCodes.has(f.vendor.trim())
+  // Typing "rdh" means RDH. Codes keep the case Suppliers has.
+  const matchCode = (typed: string) =>
+    [...vendorCodes].find(c => c.toLowerCase() === typed.trim().toLowerCase()) ?? typed
+  const interiors = chosenInteriors(row, includeInteriors)
+  const notes = [
+    ...cautions(row, today),
+    ...(unknownVendor ? [`${f.vendor} isn't a vendor code in Suppliers`] : []),
+    ...(row.vendorGuess === 'unsure' ? ['Vendor is a guess, please check'] : []),
+  ]
+  const field = (key: 'title' | 'author' | 'price' | 'weight', extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <input value={f[key]} disabled={locked} aria-label={`${FIELD_LABEL[key]} for ${row.isbn13}`}
+           onChange={e => onChange({ [key]: e.target.value })} className={`${cell} ${tone(bad(key))}`} {...extra} />
+  )
+
+  return (
+    <tr className="align-top">
+      <td className="p-2 pt-4">
+        <input type="checkbox" checked={row.selected} disabled={locked}
+               aria-label={`Select ${f.title || row.isbn13}`} onChange={e => onSelect(e.target.checked)} />
+      </td>
+      <td className="p-2">
+        <button type="button" onClick={onOpen} disabled={locked} className="flex gap-1.5 w-40" aria-label={`Images for ${f.title}`}>
+          {row.coverUrl
+            ? <img src={row.coverUrl} alt="" loading="lazy" className="h-16 w-12 max-w-none shrink-0 object-contain object-top" />
+            : <span className="h-16 w-11 rounded bg-gray-100 dark:bg-gray-800" />}
+          {interiors.length > 0 && (
+            <span className="grid grid-cols-3 gap-1 content-start shrink-0">
+              {interiors.map(u => (
+                <img key={u} src={u} alt="" loading="lazy" className="h-[30px] w-[30px] max-w-none object-cover rounded-sm" />
+              ))}
+            </span>
+          )}
+        </button>
+        {row.interiorUrls.length > 0 && !includeInteriors && (
+          <span className="block mt-1 text-xs text-gray-500">+{row.interiorUrls.length} interior</span>
+        )}
+      </td>
+      <td className="p-2">
+        {field('title')}
+        <div className="mt-1 text-xs text-gray-500">
+          {row.isbn13}{row.publisher && ` · ${row.publisher}`}
+        </div>
+        {missing.length > 0 && (
+          <div className="text-xs text-red-600 dark:text-red-400">Needs {missing.map(k => FIELD_LABEL[k]).join(', ')}</div>
+        )}
+        {notes.length > 0 && <div className="text-xs text-amber-600 dark:text-amber-400">{notes.join('. ')}</div>}
+        {row.createError && <div className="text-xs text-red-600 dark:text-red-400">Not created: {row.createError}</div>}
+      </td>
+      <td className="p-2">{field('author')}</td>
+      <td className="p-2">
+        <input value={f.vendor} disabled={locked} list="import-vendors" placeholder="Code"
+               aria-label={`vendor for ${row.isbn13}`}
+               onChange={e => onChange({ vendor: matchCode(e.target.value) })}
+               className={`${cell} ${tone(bad('vendor'), unknownVendor || row.vendorGuess === 'unsure')}`} />
+      </td>
+      <td className="p-2">{field('price', { inputMode: 'decimal' })}</td>
+      <td className="p-2">
+        <input type="date" value={f.pubDate} disabled={locked} aria-label={`pub date for ${row.isbn13}`}
+               onChange={e => onChange({ pubDate: e.target.value })} className={`${cell} ${tone(bad('pubDate'))}`} />
+      </td>
+      <td className="p-2">
+        <select value={f.binding} disabled={locked} aria-label={`binding for ${row.isbn13}`}
+                onChange={e => onChange({ binding: e.target.value })} className={`${cell} min-w-32 ${tone(bad('binding'))}`}>
+          <option value="">Choose</option>
+          {BINDINGS.map(b => <option key={b}>{b}</option>)}
+        </select>
+      </td>
+      <td className="p-2">{field('weight', { inputMode: 'decimal' })}</td>
+      <td className="p-2 pt-4 text-center">
+        <input type="checkbox" checked={f.signed} disabled={locked} aria-label={`Signed: ${f.title || row.isbn13}`}
+               onChange={e => onSigned(e.target.checked)} />
+      </td>
+      <td className="p-2 pt-3">
+        <button type="button" onClick={onOpen} disabled={locked}
+                className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap">Edit details</button>
+        {f.collectionIds.length > 0 && (
+          <span className="block text-xs text-gray-500">
+            {f.collectionIds.length} collection{f.collectionIds.length === 1 ? '' : 's'}
+          </span>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+const STATUS_TEXT: Partial<Record<ImportRow['status'], string>> = {
+  pending: 'Waiting',
+  working: 'Looking up…',
+  not_found: 'Not on Edelweiss',
+  exists: 'Already in Shopify, skipped',
+}
+
+/** A title with nothing to edit: waiting, failed, already in Shopify, or created. */
+function StatusRow({ row }: { row: ImportRow }) {
+  const links = row.created?.adminUrl
+    ? [{ product_id: 'created', title: row.fields?.title ?? row.isbn13, status: 'DRAFT', admin_url: row.created.adminUrl }]
+    : row.existing
+  return (
+    <tr className="text-gray-500 dark:text-gray-400">
+      <td className="p-2" />
+      <td className="p-2">
+        {row.coverUrl && <img src={row.coverUrl} alt="" className="h-10 w-auto rounded" />}
+      </td>
+      <td className="p-2" colSpan={9}>
+        <span className="mr-3">{row.isbn13}</span>
+        {row.created
+          ? <span className="text-green-700 dark:text-green-400">Draft created</span>
+          : row.status === 'error'
+            ? <span className="text-red-600 dark:text-red-400">Lookup failed: {row.error}</span>
+            : <span>{STATUS_TEXT[row.status]}</span>}
+        {links.map(p => (
+          <a key={p.product_id} href={p.admin_url} target="_blank" rel="noopener noreferrer"
+             className="ml-3 inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline">
+            {p.title} ({p.status.toLowerCase()}) <ExternalLink className="w-3 h-3" />
+          </a>
+        ))}
+        {row.created && row.created.problems.length > 0 && (
+          <div className="text-xs text-amber-600 dark:text-amber-400">Fix in Shopify: {row.created.problems.join('. ')}</div>
+        )}
+      </td>
+    </tr>
+  )
+}
