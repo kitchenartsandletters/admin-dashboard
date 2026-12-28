@@ -59,6 +59,13 @@ export interface PreviewRequest {
   season_tag: string | null
 }
 
+export interface Preview {
+  body_html: string
+  tags: string[]
+  /** What an image gets unless staff change it. */
+  alt_text?: { cover: string; interior: string }
+}
+
 export interface CreateRequest extends PreviewRequest {
   isbn13: string
   sku: string | null
@@ -67,6 +74,8 @@ export interface CreateRequest extends PreviewRequest {
   weight_lbs: number
   cover_image_url: string | null
   interior_image_urls: string[]
+  /** Alt text staff wrote, by image URL. The service writes the rest. */
+  image_alts: Record<string, string>
   collection_ids: string[]
 }
 
@@ -127,7 +136,7 @@ const post = <T,>(path: string, body: unknown) =>
 export const startLookup   = (isbns: string[]) => post<LookupJob>('/lookup', { isbns })
 export const fetchLookup   = (jobId: string) => call<LookupJob>(`/lookup/${jobId}`)
 export const cancelLookup  = (jobId: string) => call<{ ok: boolean }>(`/lookup/${jobId}`, { method: 'DELETE' })
-export const previewRow    = (body: PreviewRequest) => post<{ body_html: string; tags: string[] }>('/preview', body)
+export const previewRow    = (body: PreviewRequest) => post<Preview>('/preview', body)
 export const createRow     = (body: CreateRequest) => post<CreateResult>('/create', body)
 /** Reads one title from Edelweiss again. Takes about 16 seconds. */
 export async function fetchPublisher(isbn: string): Promise<{ publisher: string; parentPublisher: string }> {
