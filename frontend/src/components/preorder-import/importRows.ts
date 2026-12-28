@@ -224,7 +224,6 @@ export function createPayload(row: ImportRow, seasonTag: string, includeInterior
     isbn13: row.isbn13,
     sku: f.sku.trim() || null,
     vendor: f.vendor,
-    imprint: row.publisher || null,
     price: f.price.trim(),
     weight_lbs: Number(f.weight),
     cover_image_url: row.coverUrl || null,
@@ -236,7 +235,6 @@ export function createPayload(row: ImportRow, seasonTag: string, includeInterior
 const STEP_PROBLEM: Record<string, string> = {
   inventoryItemUpdate: 'Weight not set',
   inventoryActivate: 'Not stocked at Kitchen Arts & Letters',
-  metafieldsSet: 'Imprint not saved',
   productCreateMedia: 'Images not attached',
 }
 

@@ -63,7 +63,6 @@ export interface CreateRequest extends PreviewRequest {
   isbn13: string
   sku: string | null
   vendor: string
-  imprint: string | null
   price: string
   weight_lbs: number
   cover_image_url: string | null
