@@ -2,9 +2,10 @@
 // Everything about one title that doesn't fit in the table: the images, the
 // description, collections, and a preview of the finished Shopify body.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import ModalShell from '../ModalShell'
 import { previewRow, type Collection } from '../../api/preorderImportApi'
+import CollectionPicker from './CollectionPicker'
 import {
   LANGUAGES, previewPayload, type ImportRow, type RowFields,
 } from './importRows'
@@ -37,7 +38,6 @@ export default function ImportRowModal({
   const [preview, setPreview] = useState<{ body_html: string; tags: string[] } | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [zoomed, setZoomed] = useState<string | null>(null)
-  const [filter, setFilter] = useState('')
 
   // The service builds the preview with the same code that writes to Shopify.
   const payload = JSON.stringify(previewPayload(f, seasonTag))
@@ -50,11 +50,6 @@ export default function ImportRowModal({
     }, PREVIEW_DELAY_MS)
     return () => { live = false; window.clearTimeout(timer) }
   }, [payload])
-
-  const shown = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    return collections.filter(c => f.collectionIds.includes(c.id) || !q || c.title.toLowerCase().includes(q))
-  }, [collections, filter, f.collectionIds])
 
   const toggle = (list: string[], item: string) =>
     list.includes(item) ? list.filter(x => x !== item) : [...list, item]
@@ -161,22 +156,9 @@ export default function ImportRowModal({
             )}
           </div>
           <div>
-            <label className={label} htmlFor="import-collections">Collections</label>
-            <input id="import-collections" value={filter} onChange={e => setFilter(e.target.value)}
-                   placeholder="Filter collections" className={input} />
-            <div className="mt-2 max-h-48 overflow-y-auto border rounded dark:border-gray-700 divide-y dark:divide-gray-800">
-              <p className="px-3 py-1.5 text-sm text-gray-500">Preorder (always added)</p>
-              {shown.map(c => (
-                <label key={c.id} className="flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer">
-                  <input type="checkbox" checked={f.collectionIds.includes(c.id)}
-                         onChange={() => onChange({ collectionIds: toggle(f.collectionIds, c.id) })} />
-                  {c.title}
-                </label>
-              ))}
-            </div>
-            {collectionsError && (
-              <p className="text-xs text-red-600 mt-1">Collections didn't load: {collectionsError}</p>
-            )}
+            <h3 className={label}>Collections</h3>
+            <CollectionPicker collections={collections} error={collectionsError} picked={[f.collectionIds]}
+                              onToggle={id => onChange({ collectionIds: toggle(f.collectionIds, id) })} />
           </div>
         </section>
       </div>

@@ -12,6 +12,7 @@ import {
   ImportApiError, cancelLookup, createRow, fetchCollections, fetchLookup, startLookup, type Collection,
 } from '../../api/preorderImportApi'
 import { useVendorCodes } from '../../hooks/useVendorCodes'
+import CollectionPicker from './CollectionPicker'
 import ImportRowModal from './ImportRowModal'
 import { suggestVendor } from './suggestVendor'
 import {
@@ -62,6 +63,8 @@ export default function PreorderImport() {
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [openIsbn, setOpenIsbn] = useState<string | null>(null)
+  /** Titles whose collections are being picked. */
+  const [picking, setPicking] = useState<string[] | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [writing, setWriting] = useState<{ done: number; total: number } | null>(null)
@@ -69,7 +72,8 @@ export default function PreorderImport() {
   const [collectionsError, setCollectionsError] = useState<string | null>(null)
 
   const { vendors, error: vendorsError } = useVendorCodes()
-  const vendorCodes = useMemo(() => new Set(vendors.map(v => v.code)), [vendors])
+  const vendorNames = useMemo(() => new Map(vendors.map(v => [v.code, v.name])), [vendors])
+  const collectionTitles = useMemo(() => new Map(collections.map(c => [c.id, c.title])), [collections])
   const seasonTag = typedSeason ?? guessSeasonTag(rows)
   const today = new Date().toLocaleDateString('en-CA')     // YYYY-MM-DD, local time
 
@@ -187,12 +191,12 @@ export default function PreorderImport() {
     void lookup(isbns)
   }
 
-  const setSigned = (row: ImportRow, signed: boolean) => {
-    const signedBooks = collections.find(c => c.title.trim().toLowerCase() === 'signed books')?.id
-    const others = row.fields!.collectionIds.filter(id => id !== signedBooks)
-    patchFields(row.isbn13, {
-      signed, collectionIds: signed && signedBooks ? [...others, signedBooks] : others,
-    })
+  const setCollection = (isbns: string[], id: string, on: boolean) => {
+    setRows(prev => prev.map(r => {
+      if (!r.fields || !isbns.includes(r.isbn13)) return r
+      const others = r.fields.collectionIds.filter(x => x !== id)
+      return { ...r, createError: null, fields: { ...r.fields, collectionIds: on ? [...others, id] : others } }
+    }))
   }
 
   const clearAll = () => {
@@ -238,6 +242,7 @@ export default function PreorderImport() {
   const busy = !!jobId || starting
   const open = rows.find(r => r.isbn13 === openIsbn && r.fields)
   const selectable = rows.filter(isEditable)
+  const pickingRows = selectable.filter(r => picking?.includes(r.isbn13))
 
   return (
     <div className="px-4 sm:px-6 py-8">
@@ -315,6 +320,13 @@ export default function PreorderImport() {
               </button>
             )}
             <div className="ml-auto flex items-center gap-3">
+              {chosen.length > 0 && (
+                <button onClick={() => setPicking(chosen.map(r => r.isbn13))} disabled={!!writing}
+                        className="px-4 py-2 rounded border dark:border-gray-700 text-gray-700 dark:text-gray-300
+                                   hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40">
+                  Collections for {chosen.length} selected
+                </button>
+              )}
               {chosen.length > ready.length && (
                 <span className="text-red-600 dark:text-red-400">
                   {chosen.length - ready.length} selected need{chosen.length - ready.length === 1 ? 's' : ''} details
@@ -333,7 +345,7 @@ export default function PreorderImport() {
           </datalist>
 
           <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900">
-            <table className="w-full min-w-[1560px] text-sm">
+            <table className="w-full min-w-[1820px] text-sm">
               <thead>
                 <tr className="text-left text-xs text-gray-500 dark:text-gray-400 border-b dark:border-gray-700">
                   <th className="p-2 w-8">
@@ -345,14 +357,15 @@ export default function PreorderImport() {
                            }} />
                   </th>
                   <th className="p-2 w-44">Images</th>
-                  <th className="p-2 w-[24%]">Title</th>
-                  <th className="p-2 w-[15%]">Author</th>
-                  <th className="p-2 w-28">Vendor</th>
+                  <th className="p-2 w-[21%]">Title</th>
+                  <th className="p-2 w-[12%]">Author</th>
+                  <th className="p-2 w-56">Vendor</th>
                   <th className="p-2 w-24">Price</th>
                   <th className="p-2 w-36">Pub date</th>
                   <th className="p-2 w-36">Binding</th>
                   <th className="p-2 w-20">Weight, lb</th>
                   <th className="p-2 w-14">Signed</th>
+                  <th className="p-2 w-48">Collections</th>
                   <th className="p-2 w-24" />
                 </tr>
               </thead>
@@ -360,10 +373,10 @@ export default function PreorderImport() {
                 {rows.map(row => row.fields && isEditable(row)
                   ? <EditableRow key={row.isbn13} row={row} fields={row.fields} today={today}
                                  includeInteriors={includeInteriors} locked={!!writing}
-                                 vendorCodes={vendorCodes}
+                                 vendorNames={vendorNames} collectionTitles={collectionTitles}
                                  onSelect={selected => patchRow(row.isbn13, { selected })}
                                  onChange={patch => patchFields(row.isbn13, patch)}
-                                 onSigned={signed => setSigned(row, signed)}
+                                 onCollections={() => setPicking([row.isbn13])}
                                  onOpen={() => setOpenIsbn(row.isbn13)} />
                   : <StatusRow key={row.isbn13} row={row} />)}
               </tbody>
@@ -377,6 +390,24 @@ export default function PreorderImport() {
                         collections={collections} collectionsError={collectionsError}
                         onChange={patch => patchFields(open.isbn13, patch)}
                         onClose={() => setOpenIsbn(null)} />
+      )}
+
+      {picking && pickingRows.length > 0 && (
+        <ModalShell
+          title={pickingRows.length === 1 ? 'Collections' : `Collections for ${pickingRows.length} titles`}
+          subtitle={pickingRows.length === 1 ? pickingRows[0].fields!.title : 'Each change applies to all of them.'}
+          onClose={() => setPicking(null)}
+          footer={({ requestClose }) => (
+            <div className="flex justify-end">
+              <button onClick={requestClose}
+                      className="px-4 py-2 rounded bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium">Done</button>
+            </div>
+          )}
+        >
+          <CollectionPicker collections={collections} error={collectionsError}
+                            picked={pickingRows.map(r => r.fields!.collectionIds)}
+                            onToggle={(id, on) => setCollection(pickingRows.map(r => r.isbn13), id, on)} />
+        </ModalShell>
       )}
 
       {confirming && (
@@ -402,7 +433,7 @@ export default function PreorderImport() {
               {ready.map(r => {
                 const notes = cautions(r, today)
                 const unsure = r.vendorGuess === 'unsure'
-                  || (vendorCodes.size > 0 && !vendorCodes.has(r.fields!.vendor.trim()))
+                  || (vendorNames.size > 0 && !vendorNames.has(r.fields!.vendor.trim()))
                 return (
                   <li key={r.isbn13} className="py-1.5">
                     <div className="flex justify-between gap-3">
@@ -454,22 +485,24 @@ interface EditableRowProps {
   today: string
   includeInteriors: boolean
   locked: boolean
-  vendorCodes: Set<string>
+  vendorNames: Map<string, string>
+  collectionTitles: Map<string, string>
   onSelect: (selected: boolean) => void
   onChange: (patch: Partial<RowFields>) => void
-  onSigned: (signed: boolean) => void
+  onCollections: () => void
   onOpen: () => void
 }
 
 function EditableRow({
-  row, fields: f, today, includeInteriors, locked, vendorCodes, onSelect, onChange, onSigned, onOpen,
+  row, fields: f, today, includeInteriors, locked, vendorNames, collectionTitles, onSelect, onChange, onCollections, onOpen,
 }: EditableRowProps) {
   const missing = missingFields(f)
   const bad = (k: FieldKey) => missing.includes(k)
-  const unknownVendor = !!f.vendor.trim() && vendorCodes.size > 0 && !vendorCodes.has(f.vendor.trim())
+  const vendorName = vendorNames.get(f.vendor.trim())
+  const unknownVendor = !!f.vendor.trim() && vendorNames.size > 0 && !vendorName
   // Typing "rdh" means RDH. Codes keep the case Suppliers has.
   const matchCode = (typed: string) =>
-    [...vendorCodes].find(c => c.toLowerCase() === typed.trim().toLowerCase()) ?? typed
+    [...vendorNames.keys()].find(c => c.toLowerCase() === typed.trim().toLowerCase()) ?? typed
   const interiors = chosenInteriors(row, includeInteriors)
   const notes = [
     ...cautions(row, today),
@@ -507,7 +540,7 @@ function EditableRow({
       <td className="p-2">
         {field('title')}
         <div className="mt-1 text-xs text-gray-500">
-          {row.isbn13}{row.publisher && ` · ${row.publisher}`}
+          {row.isbn13}
         </div>
         {missing.length > 0 && (
           <div className="text-xs text-red-600 dark:text-red-400">Needs {missing.map(k => FIELD_LABEL[k]).join(', ')}</div>
@@ -521,6 +554,12 @@ function EditableRow({
                aria-label={`vendor for ${row.isbn13}`}
                onChange={e => onChange({ vendor: matchCode(e.target.value) })}
                className={`${cell} ${tone(bad('vendor'), unknownVendor || row.vendorGuess === 'unsure')}`} />
+        {vendorName && (
+          <div className="mt-1 text-xs text-gray-700 dark:text-gray-300">
+            {row.vendorGuess ? 'Suggested supplier' : 'Supplier'}: {vendorName}
+          </div>
+        )}
+        <div className="mt-1 text-xs text-gray-500">Edelweiss publisher: {row.publisher || '—'}</div>
       </td>
       <td className="p-2">{field('price', { inputMode: 'decimal' })}</td>
       <td className="p-2">
@@ -537,16 +576,27 @@ function EditableRow({
       <td className="p-2">{field('weight', { inputMode: 'decimal' })}</td>
       <td className="p-2 pt-4 text-center">
         <input type="checkbox" checked={f.signed} disabled={locked} aria-label={`Signed: ${f.title || row.isbn13}`}
-               onChange={e => onSigned(e.target.checked)} />
+               onChange={e => onChange({ signed: e.target.checked })} />
+      </td>
+      <td className="p-2 pt-3">
+        {f.collectionIds.length > 0 && (
+          <div className="flex flex-wrap gap-1 mb-1">
+            {f.collectionIds.map(id => (
+              <span key={id} className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-xs text-gray-700 dark:text-gray-300">
+                {collectionTitles.get(id) ?? 'Collection'}
+              </span>
+            ))}
+          </div>
+        )}
+        <button type="button" onClick={onCollections} disabled={locked}
+                aria-label={`Collections for ${f.title || row.isbn13}`}
+                className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap">
+          {f.collectionIds.length ? 'Change' : 'Add'}
+        </button>
       </td>
       <td className="p-2 pt-3">
         <button type="button" onClick={onOpen} disabled={locked}
                 className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap">Edit details</button>
-        {f.collectionIds.length > 0 && (
-          <span className="block text-xs text-gray-500">
-            {f.collectionIds.length} collection{f.collectionIds.length === 1 ? '' : 's'}
-          </span>
-        )}
       </td>
     </tr>
   )
@@ -570,7 +620,7 @@ function StatusRow({ row }: { row: ImportRow }) {
       <td className="p-2">
         {row.coverUrl && <img src={row.coverUrl} alt="" className="h-10 w-auto rounded" />}
       </td>
-      <td className="p-2" colSpan={9}>
+      <td className="p-2" colSpan={10}>
         <span className="mr-3">{row.isbn13}</span>
         {row.created
           ? <span className="text-green-700 dark:text-green-400">Draft created</span>

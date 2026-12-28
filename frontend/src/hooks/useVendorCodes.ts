@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import { fetchSuppliers } from '../api/supplyChainApi'
 
+/** `name` lists every supplier profile holding the code, the narrowest first. */
 export interface VendorOption { code: string; name: string }
 
 export function useVendorCodes(): { vendors: VendorOption[]; error: string | null } {
@@ -16,12 +17,15 @@ export function useVendorCodes(): { vendors: VendorOption[]; error: string | nul
     fetchSuppliers({ activeOnly: true })
       .then(parties => {
         if (!live) return
-        const byCode = new Map<string, string>()
-        for (const p of parties) {
-          if (p.is_deprecated) continue
-          for (const code of p.shopify_vendor_codes ?? []) if (!byCode.has(code)) byCode.set(code, p.name)
+        // An imprint and its distributor can share a code, such as Random House
+        // and Penguin Random House. The one with fewer codes is the imprint.
+        const narrowFirst = parties.filter(p => !p.is_deprecated)
+          .sort((a, b) => (a.shopify_vendor_codes?.length ?? 0) - (b.shopify_vendor_codes?.length ?? 0))
+        const byCode = new Map<string, Set<string>>()
+        for (const p of narrowFirst) {
+          for (const code of p.shopify_vendor_codes ?? []) byCode.set(code, (byCode.get(code) ?? new Set()).add(p.name))
         }
-        setVendors([...byCode].map(([code, name]) => ({ code, name }))
+        setVendors([...byCode].map(([code, names]) => ({ code, name: [...names].join(' / ') }))
           .sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code)))
       })
       .catch(e => { if (live) setError(e instanceof Error ? e.message : String(e)) })
