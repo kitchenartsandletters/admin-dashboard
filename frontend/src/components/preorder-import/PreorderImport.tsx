@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Loader, Upload } from 'lucide-react'
 import ModalShell from '../ModalShell'
+import { ScApiError, type PublisherMatch } from '../../api/supplyChainApi'
 import {
   ImportApiError, cancelLookup, createRow, fetchCollections, fetchLookup, startLookup, type Collection,
 } from '../../api/preorderImportApi'
@@ -15,6 +16,7 @@ import { findProfile, orderingProfile, useSupplierProfiles } from '../../hooks/u
 import CollectionPicker from './CollectionPicker'
 import ImportRowModal from './ImportRowModal'
 import { suggestVendor } from './suggestVendor'
+import { usePublisherSuppliers } from './usePublisherSuppliers'
 import {
   BINDINGS, FIELD_LABEL, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable,
   mergeLookup, missingFields, newRow, parseIsbns, stepProblems,
@@ -72,7 +74,15 @@ export default function PreorderImport() {
   const [collectionsError, setCollectionsError] = useState<string | null>(null)
 
   const { profiles, error: profilesError } = useSupplierProfiles()
-  const supplierNames = useMemo(() => new Set(profiles.map(p => p.name)), [profiles])
+  const publishers = useMemo(() => rows.filter(isEditable).map(r => r.publisher), [rows])
+  const { matches, choices, failed: listFailed, save: savePublisher } = usePublisherSuppliers(publishers)
+  /** Party IDs by Shopify vendor name. */
+  const partyIds = useMemo(() => new Map([
+    ...profiles.map(p => [p.name, p.id] as const), ...choices.map(c => [c.vendor, c.party_id] as const),
+  ]), [profiles, choices])
+  const supplierNames = useMemo(() => new Set(partyIds.keys()), [partyIds])
+  /** Publishers whose supplier couldn't be saved, and why. */
+  const [saveErrors, setSaveErrors] = useState<Record<string, string>>({})
   /** Suppliers with nobody to order from, found when one is picked. */
   const [noAccount, setNoAccount] = useState<Set<string>>(new Set())
   const collectionTitles = useMemo(() => new Map(collections.map(c => [c.id, c.title])), [collections])
@@ -160,9 +170,9 @@ export default function PreorderImport() {
 
   // ── Suppliers ──
   // Turns a typed name, imprint or old code into the profile we order from.
-  const settleVendor = useCallback(async (isbn: string, typed: string) => {
+  const settleVendor = useCallback(async (isbn: string, typed: string): Promise<string | null> => {
     const profile = findProfile(profiles, typed)
-    if (!profile) return
+    if (!profile) return null
     let name = profile.name
     try {
       const orderFrom = await orderingProfile(profile.id)
@@ -171,7 +181,46 @@ export default function PreorderImport() {
     } catch { /* Can't check the account, so keep the profile that was picked. */ }
     setRows(prev => prev.map(r => r.isbn13 === isbn && r.fields?.vendor === typed && typed !== name
       ? { ...r, fields: { ...r.fields, vendor: name } } : r))
+    return name
   }, [profiles])
+
+  /** Saves the supplier for a publisher and gives it to the publisher's other titles that were only guesses. */
+  const rememberSupplier = useCallback(async (isbn: string, publisher: string, vendor: string) => {
+    const partyId = partyIds.get(vendor)
+    if (!publisher || !partyId) return
+    setSaveErrors(({ [publisher]: _, ...rest }) => rest)
+    try {
+      const supplier = await savePublisher(publisher, partyId)
+      setRows(prev => prev.map(r => isEditable(r) && r.publisher === publisher
+        && (!r.fields!.vendor || r.vendorGuess || (r.isbn13 === isbn && r.fields!.vendor === vendor))
+        ? { ...r, vendorGuess: null, fields: { ...r.fields!, vendor: supplier.vendor } } : r))
+    } catch (e) {
+      setSaveErrors(prev => ({ ...prev, [publisher]: e instanceof ScApiError ? e.text : message(e) }))
+    }
+  }, [partyIds, savePublisher])
+
+  const pickVendor = async (row: ImportRow, typed: string) => {
+    const vendor = await settleVendor(row.isbn13, typed)
+    const match = matches.get(row.publisher)
+    // The first pick for an unknown publisher is saved. Changing a known one
+    // takes a click, because one title can be an exception.
+    if (vendor && match && !match.supplier) await rememberSupplier(row.isbn13, row.publisher, vendor)
+  }
+
+  // The saved list beats a guess, never a choice staff made.
+  useEffect(() => {
+    if (!matches.size) return
+    setRows(prev => {
+      let changed = false
+      const next = prev.map(r => {
+        const vendor = isEditable(r) ? matches.get(r.publisher)?.supplier?.vendor : undefined
+        if (!vendor || (r.fields!.vendor && !r.vendorGuess)) return r
+        changed = true
+        return { ...r, vendorGuess: null, fields: { ...r.fields!, vendor } }
+      })
+      return changed ? next : prev
+    })
+  }, [matches, rows])
 
   // Rows saved before this screen used names still hold codes.
   useEffect(() => {
@@ -181,12 +230,16 @@ export default function PreorderImport() {
     }
   }, [profiles, settleVendor])
 
-  // Suggestions, once per title.
+  // For publishers the list doesn't know, suggest from similar ISBNs. Once per title.
   const asked = useRef(new Set<string>())
   useEffect(() => {
     if (!profiles.length) return
     for (const r of rows) {
       if (!isEditable(r) || r.fields!.vendor || asked.current.has(r.isbn13)) continue
+      if (r.publisher && !listFailed) {
+        const match = matches.get(r.publisher)
+        if (!match || match.supplier) continue
+      }
       asked.current.add(r.isbn13)
       suggestVendor(r.isbn13)
         .then(s => {
@@ -197,7 +250,7 @@ export default function PreorderImport() {
         })
         .catch(() => { /* No suggestion: staff choose the supplier. */ })
     }
-  }, [rows, profiles])
+  }, [rows, profiles, matches, listFailed])
 
   // ── Actions ──
   const readFile = async (file: File | undefined) => {
@@ -315,6 +368,9 @@ export default function PreorderImport() {
       {profilesError && (
         <Notice kind="error">Suppliers didn't load, so drafts can't be created. Reload to try again: {profilesError}</Notice>
       )}
+      {listFailed && rows.length > 0 && (
+        <Notice kind="warn">The saved publisher list didn't load, so suppliers are guessed from similar ISBNs and picks aren't remembered.</Notice>
+      )}
       {parsed && (parsed.problems.length > 0 || parsed.duplicates > 0 || parsed.isbns.length === 0) && (
         <Notice kind="warn">
           {parsed.isbns.length} ISBN{parsed.isbns.length === 1 ? '' : 's'} read
@@ -369,7 +425,8 @@ export default function PreorderImport() {
           </div>
 
           <datalist id="import-suppliers">
-            {profiles.map(p => <option key={p.id} value={p.name} />)}
+            {(choices.length ? choices.map(c => c.vendor) : profiles.map(p => p.name))
+              .map(name => <option key={name} value={name} />)}
           </datalist>
 
           <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900">
@@ -405,7 +462,9 @@ export default function PreorderImport() {
                                  collectionTitles={collectionTitles}
                                  onSelect={selected => patchRow(row.isbn13, { selected })}
                                  onChange={patch => patchFields(row.isbn13, patch)}
-                                 onVendorDone={typed => void settleVendor(row.isbn13, typed)}
+                                 match={matches.get(row.publisher)} saveError={saveErrors[row.publisher]}
+                                 onVendorDone={typed => void pickVendor(row, typed)}
+                                 onRemember={() => void rememberSupplier(row.isbn13, row.publisher, row.fields!.vendor)}
                                  onCollections={() => setPicking([row.isbn13])}
                                  onOpen={() => setOpenIsbn(row.isbn13)} />
                   : <StatusRow key={row.isbn13} row={row} />)}
@@ -519,17 +578,22 @@ interface EditableRowProps {
   collectionTitles: Map<string, string>
   onSelect: (selected: boolean) => void
   onChange: (patch: Partial<RowFields>) => void
+  /** What the saved publisher list says, once it has answered. */
+  match: PublisherMatch | undefined
+  saveError: string | undefined
   onVendorDone: (typed: string) => void
+  onRemember: () => void
   onCollections: () => void
   onOpen: () => void
 }
 
 function EditableRow({
   row, fields: f, today, includeInteriors, locked, supplierNames, noAccount, collectionTitles,
-  onSelect, onChange, onVendorDone, onCollections, onOpen,
+  match, saveError, onSelect, onChange, onVendorDone, onRemember, onCollections, onOpen,
 }: EditableRowProps) {
   const missing = missingFields(f, supplierNames)
   const bad = (k: FieldKey) => missing.includes(k)
+  const vendorAtFocus = useRef(f.vendor)
   const interiors = chosenInteriors(row, includeInteriors)
   const notes = [
     ...cautions(row, today),
@@ -580,12 +644,23 @@ function EditableRow({
         <input value={f.vendor} disabled={locked} list="import-suppliers" placeholder="Supplier name"
                aria-label={`supplier for ${row.isbn13}`} title={f.vendor}
                onChange={e => onChange({ vendor: e.target.value })}
-               onBlur={e => onVendorDone(e.target.value)}
+               onFocus={() => { vendorAtFocus.current = f.vendor }}
+               onBlur={e => { if (e.target.value !== vendorAtFocus.current) onVendorDone(e.target.value) }}
                className={`${cell} ${tone(bad('vendor'), noAccount.has(f.vendor) || row.vendorGuess === 'unsure')}`} />
         {f.vendor.trim() && supplierNames.size > 0 && bad('vendor') && (
           <div className="mt-1 text-xs text-red-600 dark:text-red-400">Not a supplier profile. Pick one from the list.</div>
         )}
         <div className="mt-1 text-xs text-gray-500">Edelweiss publisher: {row.publisher || '—'}</div>
+        {match && !match.supplier && match.message && !f.vendor.trim() && (
+          <div className="mt-1 text-xs text-amber-600 dark:text-amber-400">{match.message}</div>
+        )}
+        {match && !bad('vendor') && !noAccount.has(f.vendor) && match.supplier?.vendor !== f.vendor && (
+          <button type="button" onClick={onRemember} disabled={locked}
+                  className="mt-1 text-left text-xs text-blue-600 dark:text-blue-400 hover:underline">
+            Always use for {row.publisher}
+          </button>
+        )}
+        {saveError && <div className="mt-1 text-xs text-red-600 dark:text-red-400">Not remembered: {saveError}</div>}
       </td>
       <td className="p-2">{field('price', { inputMode: 'decimal' })}</td>
       <td className="p-2">

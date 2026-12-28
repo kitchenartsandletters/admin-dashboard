@@ -19,4 +19,6 @@
 - **Collections are picked by hand** (Gil, 2026-12-28). Only Preorder is automatic. Don't tick or suggest others. That was read as covering Signed Books too, so marking a title signed doesn't add it.
 - **New products get the supplier profile's exact name as the Shopify vendor** ("Simon and Schuster", not SSN), because reports match on it. Codes stay on older products. Typing a code or an imprint resolves to the profile with an active ordering account.
 - **A row can't be created until its supplier is a real profile.** One with no ordering account only gets a warning.
-- **Supplier suggestions are guesses.** Amber means the neighbours disagree or are too few. A saved publisher-to-supplier list in supply-chain-service is meant to replace this (EDL-010).
+- **The supplier comes from the saved publisher list first** (`usePublisherSuppliers.ts`; contract in `supply-chain-service/docs/PUBLISHER_SUPPLIERS.md`). It never replaces a supplier staff chose.
+- **The first pick for an unknown publisher is saved for everyone.** Changing a known publisher takes "Always use for …", because one title can be an exception.
+- **Publishers the list doesn't know get a guess** from catalogue titles with the same ISBN prefix. Amber means the neighbours disagree or are too few. The same guesses are used, with a notice, if the list can't be reached.
