@@ -57,6 +57,7 @@ Escape closes only the topmost modal. Two things sit outside that:
 | `supply-chain/suppliers/VendorCodeEditor.tsx` | **Done** | Built on ModalShell. Vendor-code preview / apply (`VENDOR_MANAGEMENT.md` §4.4); not dismissible while previewing or applying. Opened from the supplier profile and from the supplier map's detail panel. |
 | `supply-chain/suppliers/SupplierDetailSidebar.tsx` | **Done** (not a modal) | Slide-over. Defers Escape to `isModalOpen()` (phase-2 PR). |
 | `components/preorder/IntlSoloActionModal.tsx` | **Done** | Built on ModalShell. Clear/restore the international cart restriction (intl-solo); not dismissible while saving. |
+| `components/preorder-import/ImportRowModal.tsx`, `PreorderImport.tsx` | **Done** | Built on ModalShell. Title details, image zoom (nested), create and clear confirmations. |
 | `components/RightSidebar.tsx` | **Done** (not a modal) | `h-svh`; modal-aware layer. |
 | `supply-chain/purchase-orders/PODetailSidebar.tsx` | **Done** (not a modal) | Slide-over at `z-40/50`. Defers Escape to `isModalOpen()` (#110). |
 | `supply-chain/receiving/AwaitingReceipt.tsx` — "Show all" | Pending | Read 2026-11-03: hand-built, `max-h-[80vh]`, `z-50`, backdrop click closes. Same `vh` bug, and `z-50` ties the sidebar panel. |

@@ -33,6 +33,7 @@ import ReleaseManagement from './components/preorder/ReleaseManagement';
 import ShippingProfiles from './components/preorder/ShippingProfiles';
 import OrderTaggingPage from './components/preorder/OrderTaggingPage';
 import EdelweissLookup from './components/tools/EdelweissLookup';
+import PreorderImport from './components/preorder-import/PreorderImport';
 import NytReportPage from './components/reports/NytReportPage';
 import ReceivingEntryFlow from './supply-chain/receiving/ReceivingEntryFlow'
 import SupplierCosmologyMap from './supply-chain/cosmology/SupplierCosmologyMap'
@@ -251,6 +252,11 @@ const App = () => {
                       <Route path="/tools/edelweiss-lookup" element={
                         <ProtectedRoute requiredRoles={['admin', 'editor', 'user']}>
                           <EdelweissLookup />
+                        </ProtectedRoute>
+                      } />
+                      <Route path="/preorders/import" element={
+                        <ProtectedRoute requiredRoles={['admin', 'editor']}>
+                          <PreorderImport />
                         </ProtectedRoute>
                       } />
 
