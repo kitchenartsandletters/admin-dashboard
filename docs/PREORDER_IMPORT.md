@@ -8,6 +8,7 @@
 | `components/preorder-import/ImportRowModal.tsx` | One title: images, description, preview, collections, SKU, language |
 | `components/preorder-import/CollectionPicker.tsx` | Collections tick list, for one title or all selected |
 | `components/preorder-import/importRows.ts` | CSV parsing, merging lookups, required fields. Pure functions. |
+| `components/preorder-import/saveImprint.ts` | Sends a created draft's imprint to supply-chain-service |
 | `components/preorder-import/suggestVendor.ts` | Supplier suggestion from catalogue titles with the same ISBN prefix |
 | `hooks/useSupplierProfiles.ts` | Supplier profiles, name and code matching, and which profile we order from. Also used by `ProductWizard`. |
 | `api/preorderImportApi.ts` | The edelweiss-service calls |
@@ -22,5 +23,7 @@
 - **The supplier comes from the saved publisher list first** (`usePublisherSuppliers.ts`; contract in `supply-chain-service/docs/PUBLISHER_SUPPLIERS.md`). It never replaces a supplier staff chose.
 - **The first pick for an unknown publisher is saved for everyone.** Changing a known publisher takes "Always use for …", because one title can be an exception.
 - **If the list doesn't know the imprint, its parent publisher is tried** (Atria Books, then Simon & Schuster). That fills the supplier but isn't saved for the imprint until staff click "Always use for …".
+- **Each new draft's imprint goes to supply-chain-service**, the only place it is stored (its `docs/TITLE_IMPRINTS.md`). It is the Edelweiss publisher exactly as printed, never the supplier. If that fails the draft stays, and the row says "Imprint not saved" with a retry. Nothing is sent when Edelweiss gives no publisher.
+- **"Save the imprint for N drafts"** covers drafts made before this. They are found by ISBN, so they must be in the supplier catalogue first, which syncs daily. It only sees drafts still on the list in this browser.
 - **"Check the publisher again"** appears for titles looked up before the parent publisher was read. It changes only the publisher.
 - **Publishers the list doesn't know get a guess** from catalogue titles with the same ISBN prefix. Amber means the neighbours disagree or are too few. The same guesses are used, with a notice, if the list can't be reached.

@@ -317,6 +317,19 @@ export async function savePublisherSupplier(publisher: string, partyId: string):
   return sc('/api/suppliers/publishers', { method: 'PUT', body: JSON.stringify({ publisher, party_id: partyId }) })
 }
 
+// ── Title imprints (supply-chain-service docs/TITLE_IMPRINTS.md) ──
+/**
+ * Record who published a title, as Edelweiss prints it. Safe to repeat. Any
+ * success counts, even `saved: false`: staff had already corrected the title.
+ */
+export async function saveTitleImprint(
+  inventoryItemId: string, body: { imprint: string; isbn: string; parent_publisher?: string },
+): Promise<void> {
+  await sc(`/api/suppliers/products/${encodeURIComponent(inventoryItemId.split('/').pop()!)}/imprint`, {
+    method: 'PUT', body: JSON.stringify({ ...body, source: 'edelweiss' }), signal: AbortSignal.timeout(20_000),
+  })
+}
+
 export async function lookupProductByISBN(isbn: string): Promise<VariantSearchResult[]> { return sc(`/api/suppliers/products/search${qs({ q: isbn, limit: 5 })}`) }
 
 // ── Alternate suppliers for a title (supply-chain-service docs/ALTERNATE_SUPPLIERS.md) ──

@@ -81,6 +81,8 @@ export interface CreateResult {
   isbn13: string
   ok: boolean
   product_id: string | null
+  /** Missing if edelweiss-service is older than this. */
+  inventory_item_id?: string | null
   admin_url: string | null
   steps: CreateStep[]
 }
@@ -127,5 +129,12 @@ export const fetchLookup   = (jobId: string) => call<LookupJob>(`/lookup/${jobId
 export const cancelLookup  = (jobId: string) => call<{ ok: boolean }>(`/lookup/${jobId}`, { method: 'DELETE' })
 export const previewRow    = (body: PreviewRequest) => post<{ body_html: string; tags: string[] }>('/preview', body)
 export const createRow     = (body: CreateRequest) => post<CreateResult>('/create', body)
+/** Reads one title from Edelweiss again. Takes about 16 seconds. */
+export async function fetchPublisher(isbn: string): Promise<{ publisher: string; parentPublisher: string }> {
+  const res = await fetch(`${EW_BASE}/lookup/${isbn}/fresh`, { headers: { 'x-admin-key': EW_KEY } })
+  const body = await res.json().catch(() => null)
+  if (!res.ok) throw new ImportApiError(res.status, body?.detail ?? `Server error ${res.status}`)
+  return { publisher: body.record.publisher ?? '', parentPublisher: body.record.parent_publisher ?? '' }
+}
 export const fetchCollections = () =>
   call<{ collections: Collection[] }>('/collections').then(r => r.collections)
