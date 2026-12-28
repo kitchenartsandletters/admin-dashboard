@@ -48,6 +48,8 @@ export interface ImportRow {
   /** Null until Edelweiss has answered. */
   fields: RowFields | null
   publisher: string
+  /** Missing on rows looked up before Edelweiss's parent publisher was read. */
+  parentPublisher?: string
   coverUrl: string
   interiorUrls: string[]
   otherContributors: string[]
@@ -125,7 +127,13 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
   const byIsbn = new Map(results.map(r => [r.isbn13, r]))
   return rows.map(row => {
     const r = byIsbn.get(row.isbn13)
-    if (!r || row.fields || row.created) return row
+    if (!r || row.created) return row
+    if (row.fields) {
+      // Only the publisher is refreshed, so staff edits are safe.
+      return row.parentPublisher == null && r.draft?.parent_publisher != null
+        ? { ...row, publisher: r.draft.publisher || row.publisher, parentPublisher: r.draft.parent_publisher }
+        : row
+    }
     const next: ImportRow = {
       ...row, status: r.status, error: r.error, warnings: r.warnings, existing: r.existing,
     }
@@ -135,6 +143,7 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
       ...next,
       selected: true,
       publisher: d.publisher,
+      parentPublisher: d.parent_publisher,
       coverUrl: d.cover_image_url,
       interiorUrls: d.interior_image_urls,
       otherContributors: d.other_contributors,
@@ -215,6 +224,7 @@ export function createPayload(row: ImportRow, seasonTag: string, includeInterior
     isbn13: row.isbn13,
     sku: f.sku.trim() || null,
     vendor: f.vendor,
+    imprint: row.publisher || null,
     price: f.price.trim(),
     weight_lbs: Number(f.weight),
     cover_image_url: row.coverUrl || null,
@@ -226,6 +236,7 @@ export function createPayload(row: ImportRow, seasonTag: string, includeInterior
 const STEP_PROBLEM: Record<string, string> = {
   inventoryItemUpdate: 'Weight not set',
   inventoryActivate: 'Not stocked at Kitchen Arts & Letters',
+  metafieldsSet: 'Imprint not saved',
   productCreateMedia: 'Images not attached',
 }
 
