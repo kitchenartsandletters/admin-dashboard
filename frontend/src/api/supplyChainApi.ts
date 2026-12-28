@@ -286,6 +286,37 @@ export interface VariantSearchResult {
 export async function searchVariants(query: string, partyId?: string | null, opts: { orderableOnly?: boolean } = {}): Promise<VariantSearchResult[]> {
   return sc(`/api/suppliers/products/search${qs({ q: query, party_id: partyId ?? undefined, limit: 15, orderable_only: opts.orderableOnly || undefined })}`)
 }
+
+// ── Edelweiss publishers → suppliers (supply-chain-service docs/PUBLISHER_SUPPLIERS.md) ──
+export interface PublisherSupplier {
+  party_id: string
+  supplier_name: string
+  /** What to write as the Shopify vendor, exactly as given. */
+  vendor: string
+}
+export interface PublisherMatch {
+  publisher: string
+  /** A pick staff saved, a profile with the same name, or no match. */
+  source: 'saved' | 'profile_name' | null
+  supplier: PublisherSupplier | null
+  reason: string | null
+  /** Why there is no supplier, written for staff. */
+  message: string | null
+}
+/** Up to 1,000 names. Results come back in the same order. */
+export async function lookupPublishers(publishers: string[]): Promise<PublisherMatch[]> {
+  const { results } = await sc<{ results: PublisherMatch[] }>('/api/suppliers/publishers/lookup', { method: 'POST', body: JSON.stringify({ publishers }) })
+  return results
+}
+/** Suppliers with an active ordering account. */
+export async function fetchPublisherChoices(): Promise<PublisherSupplier[]> {
+  return (await sc<{ suppliers: PublisherSupplier[] }>('/api/suppliers/publishers/choices')).suppliers
+}
+/** Saving the same publisher again replaces the old pick. */
+export async function savePublisherSupplier(publisher: string, partyId: string): Promise<{ publisher: string; supplier: PublisherSupplier }> {
+  return sc('/api/suppliers/publishers', { method: 'PUT', body: JSON.stringify({ publisher, party_id: partyId }) })
+}
+
 export async function lookupProductByISBN(isbn: string): Promise<VariantSearchResult[]> { return sc(`/api/suppliers/products/search${qs({ q: isbn, limit: 5 })}`) }
 
 // ── Alternate suppliers for a title (supply-chain-service docs/ALTERNATE_SUPPLIERS.md) ──

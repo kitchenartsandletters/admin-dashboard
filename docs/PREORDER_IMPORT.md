@@ -6,13 +6,19 @@
 |---|---|
 | `components/preorder-import/PreorderImport.tsx` | The page: upload, progress, table, create |
 | `components/preorder-import/ImportRowModal.tsx` | One title: images, description, preview, collections, SKU, language |
+| `components/preorder-import/CollectionPicker.tsx` | Collections tick list, for one title or all selected |
 | `components/preorder-import/importRows.ts` | CSV parsing, merging lookups, required fields. Pure functions. |
-| `components/preorder-import/suggestVendor.ts` | Vendor suggestion from catalogue titles with the same ISBN prefix |
-| `hooks/useVendorCodes.ts` | Vendor codes from supply-chain-service. Also used by `ProductWizard`. |
+| `components/preorder-import/suggestVendor.ts` | Supplier suggestion from catalogue titles with the same ISBN prefix |
+| `hooks/useSupplierProfiles.ts` | Supplier profiles, name and code matching, and which profile we order from. Also used by `ProductWizard`. |
 | `api/preorderImportApi.ts` | The edelweiss-service calls |
 
 - **Edits are saved in this browser only** (localStorage `preorder-import-v1`). They survive a refresh but don't follow staff to another computer.
 - **Lookup results never overwrite a row that already has values.**
 - **The preview comes from the service**, built by the code that writes to Shopify. Don't rebuild the copy here.
 - **Interior images are off by default.** The switch covers the whole list; single images are switched off in the title's details.
-- **Vendor suggestions are guesses.** Amber means the neighbours disagree or are too few, or the code isn't in Suppliers. Neither blocks creating.
+- **Collections are picked by hand** (Gil, 2026-12-28). Only Preorder is automatic. Don't tick or suggest others. That was read as covering Signed Books too, so marking a title signed doesn't add it.
+- **New products get the supplier profile's exact name as the Shopify vendor** ("Simon and Schuster", not SSN), because reports match on it. Codes stay on older products. Typing a code or an imprint resolves to the profile with an active ordering account.
+- **A row can't be created until its supplier is a real profile.** One with no ordering account only gets a warning.
+- **The supplier comes from the saved publisher list first** (`usePublisherSuppliers.ts`; contract in `supply-chain-service/docs/PUBLISHER_SUPPLIERS.md`). It never replaces a supplier staff chose.
+- **The first pick for an unknown publisher is saved for everyone.** Changing a known publisher takes "Always use for …", because one title can be an exception.
+- **Publishers the list doesn't know get a guess** from catalogue titles with the same ISBN prefix. Amber means the neighbours disagree or are too few. The same guesses are used, with a notice, if the list can't be reached.

@@ -25,6 +25,7 @@ export interface RowFields {
   author: string
   /** Blank means "same as author"; the service fills it in. */
   sku: string
+  /** The supplier profile's exact name, never an old vendor code. */
   vendor: string
   price: string
   weight: string
@@ -156,11 +157,11 @@ export function chosenInteriors(row: ImportRow, includeInteriors: boolean): stri
 export type FieldKey = 'title' | 'author' | 'vendor' | 'price' | 'weight' | 'binding' | 'pubDate'
 
 /** Fields that must be fixed before the row can be written. */
-export function missingFields(f: RowFields): FieldKey[] {
+export function missingFields(f: RowFields, supplierNames: Set<string>): FieldKey[] {
   const out: FieldKey[] = []
   if (!f.title.trim()) out.push('title')
   if (!f.author.trim()) out.push('author')
-  if (!f.vendor.trim()) out.push('vendor')
+  if (!supplierNames.has(f.vendor)) out.push('vendor')
   if (!/^\d+(\.\d{1,2})?$/.test(f.price.trim()) || Number(f.price) <= 0) out.push('price')
   if (!(Number(f.weight) > 0)) out.push('weight')
   if (!f.binding) out.push('binding')
@@ -169,7 +170,7 @@ export function missingFields(f: RowFields): FieldKey[] {
 }
 
 export const FIELD_LABEL: Record<FieldKey, string> = {
-  title: 'title', author: 'author', vendor: 'vendor', price: 'price',
+  title: 'title', author: 'author', vendor: 'supplier', price: 'price',
   weight: 'weight', binding: 'binding', pubDate: 'pub date',
 }
 
@@ -213,7 +214,7 @@ export function createPayload(row: ImportRow, seasonTag: string, includeInterior
     ...previewPayload(f, seasonTag),
     isbn13: row.isbn13,
     sku: f.sku.trim() || null,
-    vendor: f.vendor.trim(),
+    vendor: f.vendor,
     price: f.price.trim(),
     weight_lbs: Number(f.weight),
     cover_image_url: row.coverUrl || null,
