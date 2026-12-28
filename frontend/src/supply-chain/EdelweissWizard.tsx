@@ -223,7 +223,7 @@ function VendorPicker({
           <span className="text-xs font-mono bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-400">
             {vendorCode}
           </span>
-          <span className="text-xs text-gray-400">Shopify vendor string</span>
+          <span className="text-xs text-gray-400">Old vendor code, not written</span>
           <button
             type="button"
             onClick={() => { onChange(null); setQuery('') }}
@@ -232,11 +232,6 @@ function VendorPicker({
             ✕
           </button>
         </div>
-      )}
-      {!value && vendorCode === null && value !== null && (
-        <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
-          This supplier has no vendor codes — the Shopify vendor field will be blank.
-        </p>
       )}
       {open && results.length > 0 && !value && (
         <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-white dark:bg-gray-900 border dark:border-gray-700 rounded-md shadow-xl overflow-hidden">
@@ -349,7 +344,8 @@ export default function EdelweissWizard({ record, onClose, onCreated }: Props) {
   const setF = (patch: Partial<WizardState>) => setForm(prev => ({ ...prev, ...patch }))
 
   const nonAuthors = deriveNonAuthors(record.contributors)
-  const vendorCode = form.selectedParty?.shopify_vendor_codes?.[0] ?? ''
+  // New products carry the profile's full name. Codes stay on older products.
+  const vendorName = form.selectedParty?.name ?? ''
 
   // ---------------------------------------------------------------------------
   // Execute the 6-step sequence
@@ -384,7 +380,7 @@ export default function EdelweissWizard({ record, onClose, onCreated }: Props) {
         input: {
           title:           form.title,
           descriptionHtml: form.descriptionHtml,
-          vendor:          vendorCode,
+          vendor:          vendorName,
           productType:     'BOOK',
           status:          'DRAFT',
           tags,
@@ -565,7 +561,7 @@ export default function EdelweissWizard({ record, onClose, onCreated }: Props) {
             variant_id:          variantId,
             isbn:                form.isbn,
             title:               form.title,
-            vendor:              vendorCode,
+            vendor:              vendorName,
             unit_cost:           form.unitCost ? parseFloat(form.unitCost) : null,
             is_primary_supplier: true,
             is_active:           true,
@@ -586,7 +582,7 @@ export default function EdelweissWizard({ record, onClose, onCreated }: Props) {
 
     setWizardStep('done')
     onCreated(productId)
-  }, [form, record, vendorCode])
+  }, [form, record, vendorName])
 
   // ---------------------------------------------------------------------------
   // Render
@@ -770,7 +766,7 @@ export default function EdelweissWizard({ record, onClose, onCreated }: Props) {
                   {[
                     ['Title',              form.title],
                     ['ISBN-13',            form.isbn],
-                    ['Vendor code',        vendorCode || '(none)'],
+                    ['Shopify vendor',     vendorName || '(none)'],
                     ['Supplier',           form.selectedParty?.name ?? '(none — insert manually)'],
                     ['Retail price',       `$${form.price}`],
                     ['Unit cost',          form.unitCost ? `$${form.unitCost}` : '(not set)'],

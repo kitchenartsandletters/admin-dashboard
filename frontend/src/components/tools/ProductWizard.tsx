@@ -4,7 +4,7 @@
 
 import { useState } from "react"
 import { ExternalLink, X, CheckCircle, XCircle, Loader } from "lucide-react"
-import { useVendorCodes } from "../../hooks/useVendorCodes"
+import { orderingProfile, useSupplierProfiles } from "../../hooks/useSupplierProfiles"
 
 const EW_BASE = import.meta.env.VITE_EDELWEISS_SERVICE_URL as string
 const EW_KEY  = import.meta.env.VITE_EDELWEISS_ADMIN_KEY as string
@@ -152,10 +152,27 @@ export default function ProductWizard({
   const [submitting, setSubmitting]   = useState(false)
   const [result, setResult]           = useState<ProductCreateResponse | null>(null)
   const [error, setError]             = useState<string | null>(null)
-  const { vendors, error: vendorsError } = useVendorCodes()
+  const { profiles, error: profilesError } = useSupplierProfiles()
+  const [vendorNote, setVendorNote] = useState<string | null>(null)
 
   const set = (k: keyof WizardState) => (v: string) =>
     setForm(p => ({ ...p, [k]: v }))
+
+  // An imprint without its own ordering account gives way to the one we order from.
+  const pickVendor = async (name: string) => {
+    set("vendor")(name)
+    setVendorNote(null)
+    const picked = profiles.find(p => p.name === name)
+    if (!picked) return
+    try {
+      const orderFrom = await orderingProfile(picked.id)
+      if (!orderFrom) setVendorNote(`${name} has no active ordering account.`)
+      else if (orderFrom.name !== name) {
+        setForm(p => (p.vendor === name ? { ...p, vendor: orderFrom.name } : p))
+        setVendorNote(`${name} is ordered from ${orderFrom.name}.`)
+      }
+    } catch { /* Can't check the account, so keep what was picked. */ }
+  }
 
   const canProceedToConfirm =
     form.vendor.trim() &&
@@ -277,20 +294,21 @@ export default function ProductWizard({
                 </label>
                 <select
                   value={form.vendor}
-                  onChange={e => set("vendor")(e.target.value)}
+                  onChange={e => void pickVendor(e.target.value)}
                   className="w-full px-3 py-2 border rounded text-sm dark:bg-gray-800 dark:border-gray-600
                              dark:text-white focus:ring-2 focus:ring-blue-500/20 outline-none"
                 >
                   <option value="">Select vendor…</option>
-                  {vendors.map(v => (
-                    <option key={v.code} value={v.code}>{v.name} ({v.code})</option>
+                  {profiles.map(p => (
+                    <option key={p.id} value={p.name}>{p.name}</option>
                   ))}
                 </select>
                 <p className="mt-1 text-xs text-gray-400">
-                  Sets the Shopify Vendor field (e.g. "RDH" not full name)
+                  Sets the Shopify Vendor field to the supplier's full name
                 </p>
-                {vendorsError && (
-                  <p className="mt-1 text-xs text-red-600">Vendors didn't load: {vendorsError}</p>
+                {vendorNote && <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">{vendorNote}</p>}
+                {profilesError && (
+                  <p className="mt-1 text-xs text-red-600">Suppliers didn't load: {profilesError}</p>
                 )}
               </div>
 

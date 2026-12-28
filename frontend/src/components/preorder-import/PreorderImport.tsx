@@ -11,7 +11,7 @@ import ModalShell from '../ModalShell'
 import {
   ImportApiError, cancelLookup, createRow, fetchCollections, fetchLookup, startLookup, type Collection,
 } from '../../api/preorderImportApi'
-import { useVendorCodes } from '../../hooks/useVendorCodes'
+import { findProfile, orderingProfile, useSupplierProfiles } from '../../hooks/useSupplierProfiles'
 import CollectionPicker from './CollectionPicker'
 import ImportRowModal from './ImportRowModal'
 import { suggestVendor } from './suggestVendor'
@@ -71,8 +71,10 @@ export default function PreorderImport() {
   const [collections, setCollections] = useState<Collection[]>([])
   const [collectionsError, setCollectionsError] = useState<string | null>(null)
 
-  const { vendors, error: vendorsError } = useVendorCodes()
-  const vendorNames = useMemo(() => new Map(vendors.map(v => [v.code, v.name])), [vendors])
+  const { profiles, error: profilesError } = useSupplierProfiles()
+  const supplierNames = useMemo(() => new Set(profiles.map(p => p.name)), [profiles])
+  /** Suppliers with nobody to order from, found when one is picked. */
+  const [noAccount, setNoAccount] = useState<Set<string>>(new Set())
   const collectionTitles = useMemo(() => new Map(collections.map(c => [c.id, c.title])), [collections])
   const seasonTag = typedSeason ?? guessSeasonTag(rows)
   const today = new Date().toLocaleDateString('en-CA')     // YYYY-MM-DD, local time
@@ -156,9 +158,33 @@ export default function PreorderImport() {
     return () => { live = false; window.clearTimeout(timer) }
   }, [jobId, lookup])
 
-  // ── Vendor suggestions, once per title ──
+  // ── Suppliers ──
+  // Turns a typed name, imprint or old code into the profile we order from.
+  const settleVendor = useCallback(async (isbn: string, typed: string) => {
+    const profile = findProfile(profiles, typed)
+    if (!profile) return
+    let name = profile.name
+    try {
+      const orderFrom = await orderingProfile(profile.id)
+      if (orderFrom) name = orderFrom.name
+      else setNoAccount(prev => new Set(prev).add(name))
+    } catch { /* Can't check the account, so keep the profile that was picked. */ }
+    setRows(prev => prev.map(r => r.isbn13 === isbn && r.fields?.vendor === typed && typed !== name
+      ? { ...r, fields: { ...r.fields, vendor: name } } : r))
+  }, [profiles])
+
+  // Rows saved before this screen used names still hold codes.
+  useEffect(() => {
+    if (!profiles.length) return
+    for (const r of rowsRef.current) {
+      if (isEditable(r) && r.fields!.vendor) void settleVendor(r.isbn13, r.fields!.vendor)
+    }
+  }, [profiles, settleVendor])
+
+  // Suggestions, once per title.
   const asked = useRef(new Set<string>())
   useEffect(() => {
+    if (!profiles.length) return
     for (const r of rows) {
       if (!isEditable(r) || r.fields!.vendor || asked.current.has(r.isbn13)) continue
       asked.current.add(r.isbn13)
@@ -166,12 +192,12 @@ export default function PreorderImport() {
         .then(s => {
           if (!s) return
           setRows(prev => prev.map(x => x.isbn13 === r.isbn13 && x.fields && !x.fields.vendor
-            ? { ...x, vendorGuess: s.sure ? 'likely' : 'unsure', fields: { ...x.fields, vendor: s.code } }
+            ? { ...x, vendorGuess: s.sure ? 'likely' : 'unsure', fields: { ...x.fields, vendor: s.name } }
             : x))
         })
-        .catch(() => { /* No suggestion: staff choose the vendor. */ })
+        .catch(() => { /* No suggestion: staff choose the supplier. */ })
     }
-  }, [rows])
+  }, [rows, profiles])
 
   // ── Actions ──
   const readFile = async (file: File | undefined) => {
@@ -206,7 +232,7 @@ export default function PreorderImport() {
   }
 
   const chosen = rows.filter(r => r.selected && isEditable(r))
-  const ready = chosen.filter(r => missingFields(r.fields!).length === 0)
+  const ready = chosen.filter(r => missingFields(r.fields!, supplierNames).length === 0)
 
   const write = async () => {
     setConfirming(false)
@@ -286,7 +312,9 @@ export default function PreorderImport() {
       {saveFailed && (
         <Notice kind="warn">This browser couldn't save your edits. Keep this page open until you're done.</Notice>
       )}
-      {vendorsError && <Notice kind="warn">The vendor list didn't load, so codes can't be checked: {vendorsError}</Notice>}
+      {profilesError && (
+        <Notice kind="error">Suppliers didn't load, so drafts can't be created. Reload to try again: {profilesError}</Notice>
+      )}
       {parsed && (parsed.problems.length > 0 || parsed.duplicates > 0 || parsed.isbns.length === 0) && (
         <Notice kind="warn">
           {parsed.isbns.length} ISBN{parsed.isbns.length === 1 ? '' : 's'} read
@@ -340,8 +368,8 @@ export default function PreorderImport() {
             </div>
           </div>
 
-          <datalist id="import-vendors">
-            {vendors.map(v => <option key={v.code} value={v.code}>{v.name}</option>)}
+          <datalist id="import-suppliers">
+            {profiles.map(p => <option key={p.id} value={p.name} />)}
           </datalist>
 
           <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900">
@@ -359,7 +387,7 @@ export default function PreorderImport() {
                   <th className="p-2 w-44">Images</th>
                   <th className="p-2 w-[21%]">Title</th>
                   <th className="p-2 w-[12%]">Author</th>
-                  <th className="p-2 w-56">Vendor</th>
+                  <th className="p-2 w-56">Supplier</th>
                   <th className="p-2 w-24">Price</th>
                   <th className="p-2 w-36">Pub date</th>
                   <th className="p-2 w-36">Binding</th>
@@ -373,9 +401,11 @@ export default function PreorderImport() {
                 {rows.map(row => row.fields && isEditable(row)
                   ? <EditableRow key={row.isbn13} row={row} fields={row.fields} today={today}
                                  includeInteriors={includeInteriors} locked={!!writing}
-                                 vendorNames={vendorNames} collectionTitles={collectionTitles}
+                                 supplierNames={supplierNames} noAccount={noAccount}
+                                 collectionTitles={collectionTitles}
                                  onSelect={selected => patchRow(row.isbn13, { selected })}
                                  onChange={patch => patchFields(row.isbn13, patch)}
+                                 onVendorDone={typed => void settleVendor(row.isbn13, typed)}
                                  onCollections={() => setPicking([row.isbn13])}
                                  onOpen={() => setOpenIsbn(row.isbn13)} />
                   : <StatusRow key={row.isbn13} row={row} />)}
@@ -432,8 +462,7 @@ export default function PreorderImport() {
             <ul className="divide-y dark:divide-gray-800">
               {ready.map(r => {
                 const notes = cautions(r, today)
-                const unsure = r.vendorGuess === 'unsure'
-                  || (vendorNames.size > 0 && !vendorNames.has(r.fields!.vendor.trim()))
+                const unsure = r.vendorGuess === 'unsure' || noAccount.has(r.fields!.vendor)
                 return (
                   <li key={r.isbn13} className="py-1.5">
                     <div className="flex justify-between gap-3">
@@ -485,29 +514,27 @@ interface EditableRowProps {
   today: string
   includeInteriors: boolean
   locked: boolean
-  vendorNames: Map<string, string>
+  supplierNames: Set<string>
+  noAccount: Set<string>
   collectionTitles: Map<string, string>
   onSelect: (selected: boolean) => void
   onChange: (patch: Partial<RowFields>) => void
+  onVendorDone: (typed: string) => void
   onCollections: () => void
   onOpen: () => void
 }
 
 function EditableRow({
-  row, fields: f, today, includeInteriors, locked, vendorNames, collectionTitles, onSelect, onChange, onCollections, onOpen,
+  row, fields: f, today, includeInteriors, locked, supplierNames, noAccount, collectionTitles,
+  onSelect, onChange, onVendorDone, onCollections, onOpen,
 }: EditableRowProps) {
-  const missing = missingFields(f)
+  const missing = missingFields(f, supplierNames)
   const bad = (k: FieldKey) => missing.includes(k)
-  const vendorName = vendorNames.get(f.vendor.trim())
-  const unknownVendor = !!f.vendor.trim() && vendorNames.size > 0 && !vendorName
-  // Typing "rdh" means RDH. Codes keep the case Suppliers has.
-  const matchCode = (typed: string) =>
-    [...vendorNames.keys()].find(c => c.toLowerCase() === typed.trim().toLowerCase()) ?? typed
   const interiors = chosenInteriors(row, includeInteriors)
   const notes = [
     ...cautions(row, today),
-    ...(unknownVendor ? [`${f.vendor} isn't a vendor code in Suppliers`] : []),
-    ...(row.vendorGuess === 'unsure' ? ['Vendor is a guess, please check'] : []),
+    ...(noAccount.has(f.vendor) ? [`${f.vendor} has no active ordering account`] : []),
+    ...(row.vendorGuess === 'unsure' ? ['Supplier is a guess, please check'] : []),
   ]
   const field = (key: 'title' | 'author' | 'price' | 'weight', extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <input value={f[key]} disabled={locked} aria-label={`${FIELD_LABEL[key]} for ${row.isbn13}`}
@@ -550,14 +577,13 @@ function EditableRow({
       </td>
       <td className="p-2">{field('author')}</td>
       <td className="p-2">
-        <input value={f.vendor} disabled={locked} list="import-vendors" placeholder="Code"
-               aria-label={`vendor for ${row.isbn13}`}
-               onChange={e => onChange({ vendor: matchCode(e.target.value) })}
-               className={`${cell} ${tone(bad('vendor'), unknownVendor || row.vendorGuess === 'unsure')}`} />
-        {vendorName && (
-          <div className="mt-1 text-xs text-gray-700 dark:text-gray-300">
-            {row.vendorGuess ? 'Suggested supplier' : 'Supplier'}: {vendorName}
-          </div>
+        <input value={f.vendor} disabled={locked} list="import-suppliers" placeholder="Supplier name"
+               aria-label={`supplier for ${row.isbn13}`} title={f.vendor}
+               onChange={e => onChange({ vendor: e.target.value })}
+               onBlur={e => onVendorDone(e.target.value)}
+               className={`${cell} ${tone(bad('vendor'), noAccount.has(f.vendor) || row.vendorGuess === 'unsure')}`} />
+        {f.vendor.trim() && supplierNames.size > 0 && bad('vendor') && (
+          <div className="mt-1 text-xs text-red-600 dark:text-red-400">Not a supplier profile. Pick one from the list.</div>
         )}
         <div className="mt-1 text-xs text-gray-500">Edelweiss publisher: {row.publisher || '—'}</div>
       </td>

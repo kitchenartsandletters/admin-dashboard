@@ -180,7 +180,7 @@ function VendorPicker({
           <span className="text-xs font-mono bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-400">
             {vendorCode}
           </span>
-          <span className="text-xs text-gray-400">Shopify vendor string</span>
+          <span className="text-xs text-gray-400">Old vendor code, not written</span>
           <button type="button" onClick={() => { onChange(null); setQuery('') }}
             className="text-xs text-gray-400 hover:text-red-500 ml-auto">✕</button>
         </div>
