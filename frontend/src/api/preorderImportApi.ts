@@ -17,7 +17,10 @@ export interface EdelweissDraft {
   title: string
   author: string
   sku: string
+  /** The imprint, such as Atria Books. */
   publisher: string
+  /** Who Edelweiss lists above it, such as Simon & Schuster. */
+  parent_publisher?: string
   price: string
   weight_lbs: number | null
   binding: string

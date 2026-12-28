@@ -11,6 +11,26 @@ import {
 
 const LOOKUP_LIMIT = 1000
 
+export interface FoundSupplier {
+  vendor: string
+  /** From the parent publisher, because the list doesn't know the imprint. */
+  viaParent: boolean
+}
+
+/** What the list says about a title: a supplier, null for none, undefined while waiting. */
+export function supplierFor(
+  matches: Map<string, PublisherMatch>, publisher: string, parent: string | undefined,
+): FoundSupplier | null | undefined {
+  const own = publisher ? matches.get(publisher) : null
+  if (own === undefined) return undefined
+  if (own?.supplier) return { vendor: own.supplier.vendor, viaParent: false }
+  // Any reason but "never heard of it" is a problem staff should settle.
+  if (!parent || (own && own.reason !== 'no_match')) return null
+  const up = matches.get(parent)
+  if (up === undefined) return undefined
+  return up.supplier ? { vendor: up.supplier.vendor, viaParent: true } : null
+}
+
 export function usePublisherSuppliers(publishers: string[]) {
   /** Answers by publisher name. A publisher is missing until it has one. */
   const [matches, setMatches] = useState<Map<string, PublisherMatch>>(new Map())

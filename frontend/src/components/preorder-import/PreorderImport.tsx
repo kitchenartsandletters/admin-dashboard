@@ -16,7 +16,7 @@ import { findProfile, orderingProfile, useSupplierProfiles } from '../../hooks/u
 import CollectionPicker from './CollectionPicker'
 import ImportRowModal from './ImportRowModal'
 import { suggestVendor } from './suggestVendor'
-import { usePublisherSuppliers } from './usePublisherSuppliers'
+import { supplierFor, usePublisherSuppliers } from './usePublisherSuppliers'
 import {
   BINDINGS, FIELD_LABEL, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable,
   mergeLookup, missingFields, newRow, parseIsbns, stepProblems,
@@ -74,7 +74,7 @@ export default function PreorderImport() {
   const [collectionsError, setCollectionsError] = useState<string | null>(null)
 
   const { profiles, error: profilesError } = useSupplierProfiles()
-  const publishers = useMemo(() => rows.filter(isEditable).map(r => r.publisher), [rows])
+  const publishers = useMemo(() => rows.filter(isEditable).flatMap(r => [r.publisher, r.parentPublisher ?? '']), [rows])
   const { matches, choices, failed: listFailed, save: savePublisher } = usePublisherSuppliers(publishers)
   /** Party IDs by Shopify vendor name. */
   const partyIds = useMemo(() => new Map([
@@ -213,10 +213,13 @@ export default function PreorderImport() {
     setRows(prev => {
       let changed = false
       const next = prev.map(r => {
-        const vendor = isEditable(r) ? matches.get(r.publisher)?.supplier?.vendor : undefined
-        if (!vendor || (r.fields!.vendor && !r.vendorGuess)) return r
+        if (!isEditable(r) || (r.fields!.vendor && !r.vendorGuess)) return r
+        const found = supplierFor(matches, r.publisher, r.parentPublisher)
+        if (!found) return r
+        const vendorGuess: ImportRow['vendorGuess'] = found.viaParent ? 'likely' : null
+        if (r.fields!.vendor === found.vendor && r.vendorGuess === vendorGuess) return r
         changed = true
-        return { ...r, vendorGuess: null, fields: { ...r.fields!, vendor } }
+        return { ...r, vendorGuess, fields: { ...r.fields!, vendor: found.vendor } }
       })
       return changed ? next : prev
     })
@@ -236,10 +239,7 @@ export default function PreorderImport() {
     if (!profiles.length) return
     for (const r of rows) {
       if (!isEditable(r) || r.fields!.vendor || asked.current.has(r.isbn13)) continue
-      if (r.publisher && !listFailed) {
-        const match = matches.get(r.publisher)
-        if (!match || match.supplier) continue
-      }
+      if (!listFailed && supplierFor(matches, r.publisher, r.parentPublisher) !== null) continue
       asked.current.add(r.isbn13)
       suggestVendor(r.isbn13)
         .then(s => {
@@ -321,6 +321,7 @@ export default function PreorderImport() {
   const busy = !!jobId || starting
   const open = rows.find(r => r.isbn13 === openIsbn && r.fields)
   const selectable = rows.filter(isEditable)
+  const noParent = selectable.filter(r => r.parentPublisher == null)
   const pickingRows = selectable.filter(r => picking?.includes(r.isbn13))
 
   return (
@@ -385,7 +386,9 @@ export default function PreorderImport() {
             {busy ? (
               <span className="inline-flex items-center gap-2" role="status">
                 <Loader className="w-4 h-4 animate-spin" />
-                Looking up {answered} of {rows.length}. You can edit titles as they arrive.
+                {answered < rows.length
+                  ? `Looking up ${answered} of ${rows.length}. You can edit titles as they arrive.`
+                  : 'Checking publishers again. Your edits are kept.'}
               </span>
             ) : (
               <span role="status">
@@ -401,6 +404,12 @@ export default function PreorderImport() {
               <button onClick={() => retry(rows.filter(unanswered).map(r => r.isbn13))}
                       className="text-blue-600 hover:underline">
                 Look up the remaining {rows.filter(unanswered).length}
+              </button>
+            )}
+            {!busy && noParent.length > 0 && (
+              <button onClick={() => void lookup(noParent.map(r => r.isbn13))} disabled={!!writing}
+                      className="text-blue-600 hover:underline disabled:opacity-40">
+                Check the publisher again for {noParent.length} title{noParent.length === 1 ? '' : 's'}
               </button>
             )}
             <div className="ml-auto flex items-center gap-3">
@@ -650,7 +659,8 @@ function EditableRow({
         {f.vendor.trim() && supplierNames.size > 0 && bad('vendor') && (
           <div className="mt-1 text-xs text-red-600 dark:text-red-400">Not a supplier profile. Pick one from the list.</div>
         )}
-        <div className="mt-1 text-xs text-gray-500">Edelweiss publisher: {row.publisher || '—'}</div>
+        <div className="mt-1 text-xs text-gray-500">Edelweiss publisher: {row.publisher || '—'}{row.parentPublisher && row.parentPublisher !== row.publisher && ` (${row.parentPublisher})`}
+        </div>
         {match && !match.supplier && match.message && !f.vendor.trim() && (
           <div className="mt-1 text-xs text-amber-600 dark:text-amber-400">{match.message}</div>
         )}

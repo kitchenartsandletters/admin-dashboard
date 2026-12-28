@@ -21,4 +21,6 @@
 - **A row can't be created until its supplier is a real profile.** One with no ordering account only gets a warning.
 - **The supplier comes from the saved publisher list first** (`usePublisherSuppliers.ts`; contract in `supply-chain-service/docs/PUBLISHER_SUPPLIERS.md`). It never replaces a supplier staff chose.
 - **The first pick for an unknown publisher is saved for everyone.** Changing a known publisher takes "Always use for …", because one title can be an exception.
+- **If the list doesn't know the imprint, its parent publisher is tried** (Atria Books, then Simon & Schuster). That fills the supplier but isn't saved for the imprint until staff click "Always use for …".
+- **"Check the publisher again"** appears for titles looked up before the parent publisher was read. It changes only the publisher.
 - **Publishers the list doesn't know get a guess** from catalogue titles with the same ISBN prefix. Amber means the neighbours disagree or are too few. The same guesses are used, with a notice, if the list can't be reached.
