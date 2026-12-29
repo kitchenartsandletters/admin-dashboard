@@ -19,6 +19,7 @@
 - **Interior images are included by default.** The switch covers the whole list; single images are switched off in the title's details. Dragging them there (or the arrows) sets their store order. The cover is always first.
 - **Only four product metafields are set: Author, Binding, Language and Publication Date** (Gil, 2026-12-29). They come from the title's own values, in the table and in its details. The store's other metafields are left empty.
 - **The table fits a laptop screen beside the sidebar** (about 900 px and up). Stack a new field in an existing column rather than adding one.
+- **Every interior image on Edelweiss is offered.** Rows looked up when the limit was five show "Get all images for N titles", which adds the rest and keeps staff edits.
 - **A missing weight gets a suggestion, never a value.** Staff click "Use 3 lb", because weight sets shipping charges. The estimate and its rules are in the service (`edelweiss-service/docs/preorder-import.md`). "Read N book sizes" looks titles up again when their size hasn't been saved.
 - **Alt text is edited in the title's details.** The service writes the standard wording and returns it with the preview, so don't repeat it here. Only text staff changed is sent. Image size is also set in the service.
 - **Collections are picked by hand** (Gil, 2026-12-28). Only Preorder is automatic. Don't tick or suggest others. That was read as covering Signed Books too, so marking a title signed doesn't add it.

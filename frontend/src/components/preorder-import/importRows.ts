@@ -65,6 +65,8 @@ export interface ImportRow {
   parentPublisher?: string
   coverUrl: string
   interiorUrls: string[]
+  /** False or missing on rows looked up when only five images were read. */
+  allImages?: boolean
   otherContributors: string[]
   selected: boolean
   /** How sure the vendor suggestion is; null once staff have set it. */
@@ -142,10 +144,19 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
     const r = byIsbn.get(row.isbn13)
     if (!r || row.created) return row
     if (row.fields) {
-      // Only the publisher is refreshed, so staff edits are safe.
-      return row.parentPublisher == null && r.draft?.parent_publisher != null
-        ? { ...row, publisher: r.draft.publisher || row.publisher, parentPublisher: r.draft.parent_publisher }
-        : row
+      // Only the publisher and extra images are taken, so staff edits are safe.
+      const d = r.draft
+      if (!d) return row
+      const more = d.interior_image_urls.filter(u => !row.interiorUrls.includes(u))
+      const order = row.fields.imageOrder
+      return {
+        ...row,
+        ...(row.parentPublisher == null && d.parent_publisher != null
+          && { publisher: d.publisher || row.publisher, parentPublisher: d.parent_publisher }),
+        allImages: true,
+        interiorUrls: [...row.interiorUrls, ...more],
+        fields: order ? { ...row.fields, imageOrder: [...order, ...more] } : row.fields,
+      }
     }
     const next: ImportRow = {
       ...row, status: r.status, error: r.error, warnings: r.warnings, existing: r.existing,
@@ -159,6 +170,7 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
       parentPublisher: d.parent_publisher,
       coverUrl: d.cover_image_url,
       interiorUrls: d.interior_image_urls,
+      allImages: true,
       otherContributors: d.other_contributors,
       fields: {
         title: d.title, author: d.author, sku: '', vendor: '', price: d.price,
@@ -168,6 +180,11 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
       },
     }
   })
+}
+
+/** The importer once stopped at five images, so a title with five may have more. */
+export function mayHaveMoreImages(row: ImportRow): boolean {
+  return !row.allImages && row.interiorUrls.length >= 5
 }
 
 /** Interior images in store order, switched-off ones included. */
