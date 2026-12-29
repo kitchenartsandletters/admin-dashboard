@@ -7,7 +7,7 @@ import ModalShell from '../ModalShell'
 import { previewRow, type Collection, type Preview } from '../../api/preorderImportApi'
 import CollectionPicker from './CollectionPicker'
 import {
-  BINDINGS, LANGUAGES, previewPayload, type ImportRow, type RowFields,
+  BINDINGS, LANGUAGES, orderedInteriors, previewPayload, type ImportRow, type RowFields,
 } from './importRows'
 
 const PREVIEW_DELAY_MS = 500
@@ -38,6 +38,15 @@ export default function ImportRowModal({
   const [preview, setPreview] = useState<Preview | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [zoomed, setZoomed] = useState<string | null>(null)
+
+  const interiors = orderedInteriors(row)
+  const [dragged, setDragged] = useState<string | null>(null)
+  const [dropAt, setDropAt] = useState<number | null>(null)
+  const move = (url: string, to: number) => {
+    const order = interiors.filter(u => u !== url)
+    order.splice(to, 0, url)
+    onChange({ imageOrder: order })
+  }
 
   // The service builds the preview with the same code that writes to Shopify.
   const payload = JSON.stringify(previewPayload(f, seasonTag))
@@ -90,26 +99,44 @@ export default function ImportRowModal({
                 {altField(row.coverUrl, 'cover', preview?.alt_text?.cover)}
               </figure>
             )}
-            {row.interiorUrls.map((url, i) => {
+            {interiors.map((url, i) => {
               const on = includeInteriors && !f.excludedImages.includes(url)
               return (
-                <figure key={url} className="w-44">
+                <figure key={url}
+                        onDragOver={e => { if (dragged) { e.preventDefault(); setDropAt(i) } }}
+                        onDrop={e => { if (dragged) { e.preventDefault(); move(dragged, i) } }}
+                        className={`w-44 rounded ${dragged && dragged !== url && dropAt === i ? 'ring-2 ring-blue-500 ring-offset-4 dark:ring-offset-gray-900' : ''}`}>
                   <button type="button" onClick={() => setZoomed(url)} aria-label={`Enlarge interior ${i + 1}`}>
                     <img src={url} alt={`Interior ${i + 1}`} loading="lazy"
-                         className={`h-44 w-auto max-w-full object-contain rounded border dark:border-gray-700 ${on ? '' : 'opacity-40'}`} />
+                         onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; setDragged(url) }}
+                         onDragEnd={() => { setDragged(null); setDropAt(null) }}
+                         className={`${interiors.length > 1 ? 'cursor-grab' : ''} h-44 w-auto max-w-full object-contain rounded border dark:border-gray-700 ${on ? '' : 'opacity-40'}`} />
                   </button>
-                  <figcaption className="text-xs text-gray-500 mt-1">
+                  <figcaption className="flex items-center justify-between text-xs text-gray-500 mt-1">
                     <label className="inline-flex items-center gap-1.5">
                       <input type="checkbox" checked={on} disabled={!includeInteriors}
                              onChange={() => onChange({ excludedImages: toggle(f.excludedImages, url) })} />
                       Interior {i + 1}
                     </label>
+                    {interiors.length > 1 && (
+                      <span>
+                        <button type="button" disabled={i === 0} onClick={() => move(url, i - 1)}
+                                aria-label={`Move interior ${i + 1} earlier`} className="px-1.5 disabled:opacity-30">←</button>
+                        <button type="button" disabled={i === interiors.length - 1} onClick={() => move(url, i + 1)}
+                                aria-label={`Move interior ${i + 1} later`} className="px-1.5 disabled:opacity-30">→</button>
+                      </span>
+                    )}
                   </figcaption>
                   {on && altField(url, `interior ${i + 1}`, preview?.alt_text?.interior)}
                 </figure>
               )
             })}
           </div>
+          {interiors.length > 1 && (
+            <p className="text-xs text-gray-500 mt-2">
+              Drag the interior images, or use the arrows, to set their order in the store. The cover always comes first.
+            </p>
+          )}
           {row.coverUrl && (
             <p className="text-xs text-gray-500 mt-2">
               The text under each image is its alt text, read aloud by screen readers. Clear it to go back to the standard wording.
