@@ -37,6 +37,8 @@ export interface RowFields {
   collectionIds: string[]
   /** Interior images staff switched off for this title. */
   excludedImages: string[]
+  /** Interior images in the order staff dragged them. Missing until they do. */
+  imageOrder?: string[]
   /** Alt text staff changed, by image URL. Missing on older saved rows. */
   altText?: Record<string, string>
 }
@@ -168,10 +170,15 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
   })
 }
 
+/** Interior images in store order, switched-off ones included. */
+export function orderedInteriors(row: ImportRow): string[] {
+  return row.fields?.imageOrder ?? row.interiorUrls
+}
+
 export function chosenInteriors(row: ImportRow, includeInteriors: boolean): string[] {
   if (!includeInteriors || !row.fields) return []
   const off = row.fields.excludedImages
-  return row.interiorUrls.filter(u => !off.includes(u))
+  return orderedInteriors(row).filter(u => !off.includes(u))
 }
 
 export type FieldKey = 'title' | 'author' | 'vendor' | 'price' | 'weight' | 'binding' | 'pubDate'
