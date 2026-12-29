@@ -20,7 +20,7 @@ import { saveImprint } from './saveImprint'
 import { suggestVendor } from './suggestVendor'
 import { supplierFor, usePublisherSuppliers } from './usePublisherSuppliers'
 import {
-  BINDINGS, FIELD_LABEL, LANGUAGES, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable,
+  BINDINGS, FIELD_LABEL, LANGUAGES, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable, mayHaveMoreImages,
   mergeLookup, missingFields, needsImprint, newRow, parseIsbns, stepProblems,
   type FieldKey, type ImportRow, type ParsedIsbns, type RowFields,
 } from './importRows'
@@ -28,6 +28,8 @@ import {
 const STORAGE_KEY = 'preorder-import-v1'
 const POLL_MS = 3000
 const SAVE_DELAY_MS = 400
+/** Interior thumbnails per table row. The details window shows them all. */
+const SHOWN_INTERIORS = 5
 /** One title at the daily scan's pace. */
 const SECONDS_PER_LOOKUP = 16
 
@@ -363,6 +365,7 @@ export default function PreorderImport() {
   const selectable = rows.filter(isEditable)
   const noParent = selectable.filter(r => r.parentPublisher == null)
   const sizeless = needWeight ? selectable.filter(r => weights.unread.includes(r.isbn13)) : []
+  const fewImages = selectable.filter(mayHaveMoreImages)
   const unsent = rows.filter(needsImprint)
   const pickingRows = selectable.filter(r => picking?.includes(r.isbn13))
 
@@ -452,6 +455,13 @@ export default function PreorderImport() {
               <button onClick={() => void lookup(noParent.map(r => r.isbn13))} disabled={!!writing}
                       className="text-blue-600 hover:underline disabled:opacity-40">
                 Check the publisher again for {noParent.length} title{noParent.length === 1 ? '' : 's'}
+              </button>
+            )}
+            {!busy && noParent.length === 0 && fewImages.length > 0 && (
+              <button onClick={() => void lookup(fewImages.map(r => r.isbn13))} disabled={!!writing}
+                      className="text-blue-600 hover:underline disabled:opacity-40">
+                Get all images for {fewImages.length} title{fewImages.length === 1 ? '' : 's'}
+                {' '}(about {Math.ceil(fewImages.length * SECONDS_PER_LOOKUP / 60)} min)
               </button>
             )}
             {!busy && noParent.length === 0 && sizeless.length > 0 && (
@@ -685,9 +695,12 @@ function EditableRow({
             : <span className="block h-20 w-14 rounded bg-gray-100 dark:bg-gray-800" />}
           {interiors.length > 0 && (
             <span className="grid grid-cols-3 gap-1 mt-1">
-              {interiors.map(u => (
+              {interiors.slice(0, SHOWN_INTERIORS).map(u => (
                 <img key={u} src={u} alt="" loading="lazy" className="h-6 w-6 max-w-none object-cover rounded-sm" />
               ))}
+              {interiors.length > SHOWN_INTERIORS && (
+                <span className="text-xs text-gray-500 self-center">+{interiors.length - SHOWN_INTERIORS}</span>
+              )}
             </span>
           )}
         </button>
