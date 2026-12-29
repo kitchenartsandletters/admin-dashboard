@@ -16,7 +16,7 @@
 - **Edits are saved in this browser only** (localStorage `preorder-import-v1`). They survive a refresh but don't follow staff to another computer.
 - **Lookup results never overwrite a row that already has values.**
 - **The preview comes from the service**, built by the code that writes to Shopify. Don't rebuild the copy here.
-- **Interior images are off by default.** The switch covers the whole list; single images are switched off in the title's details.
+- **Interior images are included by default.** The switch covers the whole list; single images are switched off in the title's details.
 - **Only four product metafields are set: Author, Binding, Language and Publication Date** (Gil, 2026-12-29). They come from the title's own values, in the table and in its details. The store's other metafields are left empty.
 - **The table fits a laptop screen beside the sidebar** (about 900 px and up). Stack a new field in an existing column rather than adding one.
 - **A missing weight gets a suggestion, never a value.** Staff click "Use 3 lb", because weight sets shipping charges. The estimate and its rules are in the service (`edelweiss-service/docs/preorder-import.md`). "Read N book sizes" looks titles up again when their size hasn't been saved.

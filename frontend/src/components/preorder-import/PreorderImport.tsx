@@ -35,11 +35,11 @@ interface Saved {
   rows: ImportRow[]
   jobId: string | null
   seasonTag: string | null
-  includeInteriors: boolean
+  coverOnly: boolean
 }
 
 function load(): Saved {
-  const empty: Saved = { rows: [], jobId: null, seasonTag: null, includeInteriors: false }
+  const empty: Saved = { rows: [], jobId: null, seasonTag: null, coverOnly: false }
   try {
     return { ...empty, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') }
   } catch {
@@ -63,7 +63,7 @@ export default function PreorderImport() {
   const [jobId, setJobId] = useState<string | null>(initial.jobId)
   // null until staff type one; the guess is used meanwhile.
   const [typedSeason, setTypedSeason] = useState<string | null>(initial.seasonTag)
-  const [includeInteriors, setIncludeInteriors] = useState(initial.includeInteriors)
+  const [includeInteriors, setIncludeInteriors] = useState(!initial.coverOnly)
 
   const [parsed, setParsed] = useState<ParsedIsbns | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -113,7 +113,7 @@ export default function PreorderImport() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const saved: Saved = { rows, jobId, seasonTag: typedSeason, includeInteriors }
+        const saved: Saved = { rows, jobId, seasonTag: typedSeason, coverOnly: !includeInteriors }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(saved))
         setSaveFailed(false)
       } catch {
