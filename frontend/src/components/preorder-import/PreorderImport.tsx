@@ -10,7 +10,8 @@ import { ExternalLink, Loader, Upload } from 'lucide-react'
 import ModalShell from '../ModalShell'
 import { ScApiError, type PublisherMatch } from '../../api/supplyChainApi'
 import {
-  ImportApiError, cancelLookup, createRow, fetchCollections, fetchLookup, startLookup, type Collection,
+  ImportApiError, cancelLookup, createRow, fetchCollections, fetchLookup, fetchWeights, startLookup,
+  type Collection, type WeightSuggestion, type Weights,
 } from '../../api/preorderImportApi'
 import { findProfile, orderingProfile, useSupplierProfiles } from '../../hooks/useSupplierProfiles'
 import CollectionPicker from './CollectionPicker'
@@ -27,6 +28,8 @@ import {
 const STORAGE_KEY = 'preorder-import-v1'
 const POLL_MS = 3000
 const SAVE_DELAY_MS = 400
+/** One title at the daily scan's pace. */
+const SECONDS_PER_LOOKUP = 16
 
 interface Saved {
   rows: ImportRow[]
@@ -255,6 +258,20 @@ export default function PreorderImport() {
     }
   }, [rows, profiles, matches, listFailed])
 
+  // ── Weights ──
+  // Edelweiss gives no weight for some titles, so the service estimates one.
+  const [weights, setWeights] = useState<Weights>({ suggestions: {}, unread: [] })
+  const editableIsbns = rows.filter(isEditable).map(r => r.isbn13).join()
+  const needWeight = rows.some(r => isEditable(r) && !r.fields!.weight.trim())
+  useEffect(() => {
+    if (jobId || !needWeight) return
+    let live = true
+    fetchWeights(editableIsbns.split(','))
+      .then(w => { if (live) setWeights(w) })
+      .catch(() => { /* No suggestions: staff type the weight. */ })
+    return () => { live = false }
+  }, [jobId, needWeight, editableIsbns])
+
   // ── Actions ──
   const readFile = async (file: File | undefined) => {
     if (!file) return
@@ -345,6 +362,7 @@ export default function PreorderImport() {
   const open = rows.find(r => r.isbn13 === openIsbn && r.fields)
   const selectable = rows.filter(isEditable)
   const noParent = selectable.filter(r => r.parentPublisher == null)
+  const sizeless = needWeight ? selectable.filter(r => weights.unread.includes(r.isbn13)) : []
   const unsent = rows.filter(needsImprint)
   const pickingRows = selectable.filter(r => picking?.includes(r.isbn13))
 
@@ -412,7 +430,7 @@ export default function PreorderImport() {
                 <Loader className="w-4 h-4 animate-spin" />
                 {answered < rows.length
                   ? `Looking up ${answered} of ${rows.length}. You can edit titles as they arrive.`
-                  : 'Checking publishers again. Your edits are kept.'}
+                  : 'Reading Edelweiss again. Your edits are kept.'}
               </span>
             ) : (
               <span role="status">
@@ -434,6 +452,13 @@ export default function PreorderImport() {
               <button onClick={() => void lookup(noParent.map(r => r.isbn13))} disabled={!!writing}
                       className="text-blue-600 hover:underline disabled:opacity-40">
                 Check the publisher again for {noParent.length} title{noParent.length === 1 ? '' : 's'}
+              </button>
+            )}
+            {!busy && noParent.length === 0 && sizeless.length > 0 && (
+              <button onClick={() => void lookup(sizeless.map(r => r.isbn13))} disabled={!!writing}
+                      className="text-blue-600 hover:underline disabled:opacity-40">
+                Read {sizeless.length} book size{sizeless.length === 1 ? '' : 's'} to suggest weights
+                (about {Math.ceil(sizeless.length * SECONDS_PER_LOOKUP / 60)} min)
               </button>
             )}
             {!busy && !writing && unsent.length > 0 && (
@@ -496,6 +521,7 @@ export default function PreorderImport() {
                                  collectionTitles={collectionTitles}
                                  onSelect={selected => patchRow(row.isbn13, { selected })}
                                  onChange={patch => patchFields(row.isbn13, patch)}
+                                 suggestedWeight={weights.suggestions[row.isbn13]}
                                  match={matches.get(row.publisher)} saveError={saveErrors[row.publisher]}
                                  onVendorDone={typed => void pickVendor(row, typed)}
                                  onRemember={() => void rememberSupplier(row.isbn13, row.publisher, row.fields!.vendor)}
@@ -621,6 +647,7 @@ interface EditableRowProps {
   /** What the saved publisher list says, once it has answered. */
   match: PublisherMatch | undefined
   saveError: string | undefined
+  suggestedWeight: WeightSuggestion | undefined
   onVendorDone: (typed: string) => void
   onRemember: () => void
   onCollections: () => void
@@ -629,7 +656,7 @@ interface EditableRowProps {
 
 function EditableRow({
   row, fields: f, today, includeInteriors, locked, supplierNames, noAccount, collectionTitles,
-  match, saveError, onSelect, onChange, onVendorDone, onRemember, onCollections, onOpen,
+  match, saveError, suggestedWeight, onSelect, onChange, onVendorDone, onRemember, onCollections, onOpen,
 }: EditableRowProps) {
   const missing = missingFields(f, supplierNames)
   const bad = (k: FieldKey) => missing.includes(k)
@@ -678,6 +705,16 @@ function EditableRow({
         </div>
         {missing.length > 0 && (
           <div className="text-xs text-red-600 dark:text-red-400">Needs {missing.map(k => FIELD_LABEL[k]).join(', ')}</div>
+        )}
+        {suggestedWeight && !f.weight.trim() && (
+          <div className="text-xs text-gray-500">
+            <button type="button" onClick={() => onChange({ weight: String(suggestedWeight.weight_lbs) })} disabled={locked}
+                    className="text-blue-600 dark:text-blue-400 hover:underline">
+              Use {suggestedWeight.weight_lbs} lb
+            </button>
+            {' '}({suggestedWeight.size ? `${suggestedWeight.size}, compared with` : 'usual for'} {suggestedWeight.count}{' '}
+            {suggestedWeight.compared_with === 'all publishers' ? 'titles from all publishers' : `${suggestedWeight.compared_with} titles`})
+          </div>
         )}
         {notes.length > 0 && <div className="text-xs text-amber-600 dark:text-amber-400">{notes.join('. ')}</div>}
         {row.createError && <div className="text-xs text-red-600 dark:text-red-400">Not created: {row.createError}</div>}
