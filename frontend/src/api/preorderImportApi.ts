@@ -96,6 +96,17 @@ export interface CreateResult {
   steps: CreateStep[]
 }
 
+export interface WeightSuggestion {
+  /** Shipping weight, with the packaging pound already added. */
+  weight_lbs: number
+  /** Null when only the imprint's usual weight was available. */
+  size: string | null
+  compared_with: string
+  count: number
+}
+/** `unread`: titles whose size hasn't been read. Looking them up again reads it. */
+export interface Weights { suggestions: Record<string, WeightSuggestion>; unread: string[] }
+
 export interface Collection { id: string; title: string }
 
 export class ImportApiError extends Error {
@@ -145,5 +156,6 @@ export async function fetchPublisher(isbn: string): Promise<{ publisher: string;
   if (!res.ok) throw new ImportApiError(res.status, body?.detail ?? `Server error ${res.status}`)
   return { publisher: body.record.publisher ?? '', parentPublisher: body.record.parent_publisher ?? '' }
 }
+export const fetchWeights  = (isbns: string[]) => post<Weights>('/weights', { isbns })
 export const fetchCollections = () =>
   call<{ collections: Collection[] }>('/collections').then(r => r.collections)
