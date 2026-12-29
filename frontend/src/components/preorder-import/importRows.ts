@@ -37,6 +37,8 @@ export interface RowFields {
   collectionIds: string[]
   /** Interior images staff switched off for this title. */
   excludedImages: string[]
+  /** Alt text staff changed, by image URL. Missing on older saved rows. */
+  altText?: Record<string, string>
 }
 
 export interface CreatedDraft {
@@ -228,6 +230,7 @@ export function previewPayload(f: RowFields, seasonTag: string) {
 
 export function createPayload(row: ImportRow, seasonTag: string, includeInteriors: boolean): CreateRequest {
   const f = row.fields!
+  const interiors = chosenInteriors(row, includeInteriors)
   return {
     ...previewPayload(f, seasonTag),
     isbn13: row.isbn13,
@@ -236,7 +239,9 @@ export function createPayload(row: ImportRow, seasonTag: string, includeInterior
     price: f.price.trim(),
     weight_lbs: Number(f.weight),
     cover_image_url: row.coverUrl || null,
-    interior_image_urls: chosenInteriors(row, includeInteriors),
+    interior_image_urls: interiors,
+    image_alts: Object.fromEntries(
+      [row.coverUrl, ...interiors].filter(u => f.altText?.[u]?.trim()).map(u => [u, f.altText![u].trim()])),
     collection_ids: f.collectionIds,
   }
 }

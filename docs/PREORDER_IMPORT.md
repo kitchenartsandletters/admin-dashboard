@@ -17,6 +17,7 @@
 - **Lookup results never overwrite a row that already has values.**
 - **The preview comes from the service**, built by the code that writes to Shopify. Don't rebuild the copy here.
 - **Interior images are off by default.** The switch covers the whole list; single images are switched off in the title's details.
+- **Alt text is edited in the title's details.** The service writes the standard wording and returns it with the preview, so don't repeat it here. Only text staff changed is sent. Image size is also set in the service.
 - **Collections are picked by hand** (Gil, 2026-12-28). Only Preorder is automatic. Don't tick or suggest others. That was read as covering Signed Books too, so marking a title signed doesn't add it.
 - **New products get the supplier profile's exact name as the Shopify vendor** ("Simon and Schuster", not SSN), because reports match on it. Codes stay on older products. Typing a code or an imprint resolves to the profile with an active ordering account.
 - **A row can't be created until its supplier is a real profile.** One with no ordering account only gets a warning.

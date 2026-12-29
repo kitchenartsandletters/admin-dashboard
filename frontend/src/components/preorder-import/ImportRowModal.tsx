@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react'
 import ModalShell from '../ModalShell'
-import { previewRow, type Collection } from '../../api/preorderImportApi'
+import { previewRow, type Collection, type Preview } from '../../api/preorderImportApi'
 import CollectionPicker from './CollectionPicker'
 import {
   LANGUAGES, previewPayload, type ImportRow, type RowFields,
@@ -35,7 +35,7 @@ export default function ImportRowModal({
   row, seasonTag, includeInteriors, collections, collectionsError, onChange, onClose,
 }: Props) {
   const f = row.fields!
-  const [preview, setPreview] = useState<{ body_html: string; tags: string[] } | null>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [zoomed, setZoomed] = useState<string | null>(null)
 
@@ -53,6 +53,13 @@ export default function ImportRowModal({
 
   const toggle = (list: string[], item: string) =>
     list.includes(item) ? list.filter(x => x !== item) : [...list, item]
+
+  const altField = (url: string, name: string, standard = '') => (
+    <textarea aria-label={`Alt text for ${name}`} rows={3} maxLength={512} placeholder={standard || 'Alt text'}
+              value={f.altText?.[url] ?? standard}
+              onChange={e => onChange({ altText: { ...f.altText, [url]: e.target.value } })}
+              className={`${input} !px-2 !py-1 !text-xs mt-1 resize-y`} />
+  )
 
   return (
     <ModalShell
@@ -75,20 +82,21 @@ export default function ImportRowModal({
           <h3 className={label}>Images</h3>
           <div className="flex flex-wrap gap-3">
             {row.coverUrl && (
-              <figure>
+              <figure className="w-44">
                 <button type="button" onClick={() => setZoomed(row.coverUrl)} aria-label="Enlarge cover">
-                  <img src={row.coverUrl} alt="Cover" className="h-44 w-auto rounded border dark:border-gray-700" />
+                  <img src={row.coverUrl} alt="Cover" className="h-44 w-auto max-w-full object-contain rounded border dark:border-gray-700" />
                 </button>
                 <figcaption className="text-xs text-gray-500 mt-1">Cover</figcaption>
+                {altField(row.coverUrl, 'cover', preview?.alt_text?.cover)}
               </figure>
             )}
             {row.interiorUrls.map((url, i) => {
               const on = includeInteriors && !f.excludedImages.includes(url)
               return (
-                <figure key={url}>
+                <figure key={url} className="w-44">
                   <button type="button" onClick={() => setZoomed(url)} aria-label={`Enlarge interior ${i + 1}`}>
                     <img src={url} alt={`Interior ${i + 1}`} loading="lazy"
-                         className={`h-44 w-auto rounded border dark:border-gray-700 ${on ? '' : 'opacity-40'}`} />
+                         className={`h-44 w-auto max-w-full object-contain rounded border dark:border-gray-700 ${on ? '' : 'opacity-40'}`} />
                   </button>
                   <figcaption className="text-xs text-gray-500 mt-1">
                     <label className="inline-flex items-center gap-1.5">
@@ -97,10 +105,16 @@ export default function ImportRowModal({
                       Interior {i + 1}
                     </label>
                   </figcaption>
+                  {on && altField(url, `interior ${i + 1}`, preview?.alt_text?.interior)}
                 </figure>
               )
             })}
           </div>
+          {row.coverUrl && (
+            <p className="text-xs text-gray-500 mt-2">
+              The text under each image is its alt text, read aloud by screen readers. Clear it to go back to the standard wording.
+            </p>
+          )}
           {row.interiorUrls.length === 0 && (
             <p className="text-xs text-gray-500 mt-2">Edelweiss has no interior images for this title.</p>
           )}
