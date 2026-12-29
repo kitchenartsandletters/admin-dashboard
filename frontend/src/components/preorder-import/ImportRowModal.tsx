@@ -7,7 +7,7 @@ import ModalShell from '../ModalShell'
 import { previewRow, type Collection, type Preview } from '../../api/preorderImportApi'
 import CollectionPicker from './CollectionPicker'
 import {
-  LANGUAGES, previewPayload, type ImportRow, type RowFields,
+  BINDINGS, LANGUAGES, previewPayload, type ImportRow, type RowFields,
 } from './importRows'
 
 const PREVIEW_DELAY_MS = 500
@@ -125,6 +125,40 @@ export default function ImportRowModal({
           )}
         </section>
 
+        <section>
+          <h3 className={label}>Product metafields</h3>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className={label} htmlFor="import-author">Author</label>
+              <input id="import-author" value={f.author}
+                     onChange={e => onChange({ author: e.target.value })} className={input} />
+            </div>
+            <div>
+              <label className={label} htmlFor="import-binding">Binding</label>
+              <select id="import-binding" value={f.binding}
+                      onChange={e => onChange({ binding: e.target.value })} className={input}>
+                <option value="">Choose</option>
+                {BINDINGS.map(b => <option key={b}>{b}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={label} htmlFor="import-language">Language</label>
+              <select id="import-language" value={f.language}
+                      onChange={e => onChange({ language: e.target.value })} className={input}>
+                {LANGUAGES.map(l => <option key={l.tag} value={l.tag}>{l.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={label} htmlFor="import-pub-date">Publication Date</label>
+              <input id="import-pub-date" type="date" value={f.pubDate}
+                     onChange={e => onChange({ pubDate: e.target.value })} className={input} />
+            </div>
+          </div>
+          <p className="text-xs text-gray-500 mt-1">
+            Same values as in the table. They also set the date line, the binding line and the tags.
+          </p>
+        </section>
+
         <section className="grid gap-5 lg:grid-cols-2">
           <div>
             <label className={label} htmlFor="import-description">Publisher description (HTML)</label>
@@ -155,13 +189,6 @@ export default function ImportRowModal({
               <label className={label} htmlFor="import-sku">SKU</label>
               <input id="import-sku" value={f.sku} placeholder="Same as author"
                      onChange={e => onChange({ sku: e.target.value })} className={input} />
-            </div>
-            <div>
-              <label className={label} htmlFor="import-language">Language</label>
-              <select id="import-language" value={f.language}
-                      onChange={e => onChange({ language: e.target.value })} className={input}>
-                {LANGUAGES.map(l => <option key={l.tag} value={l.tag}>{l.label}</option>)}
-              </select>
             </div>
             {row.otherContributors.length > 0 && (
               <p className="text-xs text-gray-500">

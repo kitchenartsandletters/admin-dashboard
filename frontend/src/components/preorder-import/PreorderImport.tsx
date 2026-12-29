@@ -19,7 +19,7 @@ import { saveImprint } from './saveImprint'
 import { suggestVendor } from './suggestVendor'
 import { supplierFor, usePublisherSuppliers } from './usePublisherSuppliers'
 import {
-  BINDINGS, FIELD_LABEL, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable,
+  BINDINGS, FIELD_LABEL, LANGUAGES, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable,
   mergeLookup, missingFields, needsImprint, newRow, parseIsbns, stepProblems,
   type FieldKey, type ImportRow, type ParsedIsbns, type RowFields,
 } from './importRows'
@@ -469,7 +469,7 @@ export default function PreorderImport() {
           </datalist>
 
           <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900">
-            <table className="w-full min-w-[1820px] text-sm">
+            <table className="w-full min-w-[900px] table-fixed text-sm">
               <thead>
                 <tr className="text-left text-xs text-gray-500 dark:text-gray-400 border-b dark:border-gray-700">
                   <th className="p-2 w-8">
@@ -480,17 +480,12 @@ export default function PreorderImport() {
                              setRows(prev => prev.map(r => (isEditable(r) ? { ...r, selected } : r)))
                            }} />
                   </th>
-                  <th className="p-2 w-44">Images</th>
-                  <th className="p-2 w-[21%]">Title</th>
-                  <th className="p-2 w-[12%]">Author</th>
-                  <th className="p-2 w-56">Supplier</th>
-                  <th className="p-2 w-24">Price</th>
-                  <th className="p-2 w-36">Pub date</th>
-                  <th className="p-2 w-36">Binding</th>
-                  <th className="p-2 w-20">Weight, lb</th>
-                  <th className="p-2 w-14">Signed</th>
-                  <th className="p-2 w-48">Collections</th>
-                  <th className="p-2 w-24" />
+                  <th className="p-2 w-24">Images</th>
+                  <th className="p-2">Title and author</th>
+                  <th className="p-2 w-[21%]">Supplier</th>
+                  <th className="p-2 w-28">Price, weight</th>
+                  <th className="p-2 w-44">Pub date, binding, language</th>
+                  <th className="p-2 w-[17%]">Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
@@ -645,7 +640,7 @@ function EditableRow({
     ...(noAccount.has(f.vendor) ? [`${f.vendor} has no active ordering account`] : []),
     ...(row.vendorGuess === 'unsure' ? ['Supplier is a guess, please check'] : []),
   ]
-  const field = (key: 'title' | 'author' | 'price' | 'weight', extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+  const field = (key: 'author' | 'price' | 'weight', extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <input value={f[key]} disabled={locked} aria-label={`${FIELD_LABEL[key]} for ${row.isbn13}`}
            onChange={e => onChange({ [key]: e.target.value })} className={`${cell} ${tone(bad(key))}`} {...extra} />
   )
@@ -657,14 +652,14 @@ function EditableRow({
                aria-label={`Select ${f.title || row.isbn13}`} onChange={e => onSelect(e.target.checked)} />
       </td>
       <td className="p-2">
-        <button type="button" onClick={onOpen} disabled={locked} className="flex gap-1.5 w-40" aria-label={`Images for ${f.title}`}>
+        <button type="button" onClick={onOpen} disabled={locked} className="block w-20 text-left" aria-label={`Images for ${f.title}`}>
           {row.coverUrl
-            ? <img src={row.coverUrl} alt="" loading="lazy" className="h-16 w-12 max-w-none shrink-0 object-contain object-top" />
-            : <span className="h-16 w-11 rounded bg-gray-100 dark:bg-gray-800" />}
+            ? <img src={row.coverUrl} alt="" loading="lazy" className="h-20 w-auto max-w-full object-contain object-left-top" />
+            : <span className="block h-20 w-14 rounded bg-gray-100 dark:bg-gray-800" />}
           {interiors.length > 0 && (
-            <span className="grid grid-cols-3 gap-1 content-start shrink-0">
+            <span className="grid grid-cols-3 gap-1 mt-1">
               {interiors.map(u => (
-                <img key={u} src={u} alt="" loading="lazy" className="h-[30px] w-[30px] max-w-none object-cover rounded-sm" />
+                <img key={u} src={u} alt="" loading="lazy" className="h-6 w-6 max-w-none object-cover rounded-sm" />
               ))}
             </span>
           )}
@@ -674,7 +669,10 @@ function EditableRow({
         )}
       </td>
       <td className="p-2">
-        {field('title')}
+        <textarea value={f.title} rows={2} disabled={locked} aria-label={`${FIELD_LABEL.title} for ${row.isbn13}`}
+                  onChange={e => onChange({ title: e.target.value.replace(/\s*\n\s*/g, ' ') })}
+                  className={`${cell} block resize-none leading-snug ${tone(bad('title'))}`} />
+        <div className="mt-1.5">{field('author', { placeholder: 'Author' })}</div>
         <div className="mt-1 text-xs text-gray-500">
           {row.isbn13}
         </div>
@@ -684,7 +682,6 @@ function EditableRow({
         {notes.length > 0 && <div className="text-xs text-amber-600 dark:text-amber-400">{notes.join('. ')}</div>}
         {row.createError && <div className="text-xs text-red-600 dark:text-red-400">Not created: {row.createError}</div>}
       </td>
-      <td className="p-2">{field('author')}</td>
       <td className="p-2">
         <input value={f.vendor} disabled={locked} list="import-suppliers" placeholder="Supplier name"
                aria-label={`supplier for ${row.isbn13}`} title={f.vendor}
@@ -708,26 +705,31 @@ function EditableRow({
         )}
         {saveError && <div className="mt-1 text-xs text-red-600 dark:text-red-400">Not remembered: {saveError}</div>}
       </td>
-      <td className="p-2">{field('price', { inputMode: 'decimal' })}</td>
+      <td className="p-2">
+        <div className="flex items-center gap-1.5"><span className="w-3 text-gray-500">$</span>{field('price', { inputMode: 'decimal' })}</div>
+        <div className="mt-1.5 flex items-center gap-1.5"><span className="w-3 text-gray-500">lb</span>{field('weight', { inputMode: 'decimal' })}</div>
+      </td>
       <td className="p-2">
         <input type="date" value={f.pubDate} disabled={locked} aria-label={`pub date for ${row.isbn13}`}
                onChange={e => onChange({ pubDate: e.target.value })} className={`${cell} ${tone(bad('pubDate'))}`} />
-      </td>
-      <td className="p-2">
         <select value={f.binding} disabled={locked} aria-label={`binding for ${row.isbn13}`}
-                onChange={e => onChange({ binding: e.target.value })} className={`${cell} min-w-32 ${tone(bad('binding'))}`}>
+                onChange={e => onChange({ binding: e.target.value })} className={`${cell} mt-1.5 ${tone(bad('binding'))}`}>
           <option value="">Choose</option>
           {BINDINGS.map(b => <option key={b}>{b}</option>)}
         </select>
+        <select value={f.language} disabled={locked} aria-label={`language for ${row.isbn13}`}
+                onChange={e => onChange({ language: e.target.value })} className={`${cell} mt-1.5 ${tone(false)}`}>
+          {LANGUAGES.map(l => <option key={l.tag} value={l.tag}>{l.label}</option>)}
+        </select>
       </td>
-      <td className="p-2">{field('weight', { inputMode: 'decimal' })}</td>
-      <td className="p-2 pt-4 text-center">
-        <input type="checkbox" checked={f.signed} disabled={locked} aria-label={`Signed: ${f.title || row.isbn13}`}
-               onChange={e => onChange({ signed: e.target.checked })} />
-      </td>
-      <td className="p-2 pt-3">
+      <td className="p-2 pt-3 space-y-1.5">
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={f.signed} disabled={locked} aria-label={`Signed: ${f.title || row.isbn13}`}
+                 onChange={e => onChange({ signed: e.target.checked })} />
+          Signed
+        </label>
         {f.collectionIds.length > 0 && (
-          <div className="flex flex-wrap gap-1 mb-1">
+          <div className="flex flex-wrap gap-1">
             {f.collectionIds.map(id => (
               <span key={id} className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-xs text-gray-700 dark:text-gray-300">
                 {collectionTitles.get(id) ?? 'Collection'}
@@ -737,13 +739,11 @@ function EditableRow({
         )}
         <button type="button" onClick={onCollections} disabled={locked}
                 aria-label={`Collections for ${f.title || row.isbn13}`}
-                className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap">
-          {f.collectionIds.length ? 'Change' : 'Add'}
+                className="block text-blue-600 dark:text-blue-400 hover:underline">
+          {f.collectionIds.length ? 'Change collections' : 'Add collections'}
         </button>
-      </td>
-      <td className="p-2 pt-3">
         <button type="button" onClick={onOpen} disabled={locked}
-                className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap">Edit details</button>
+                className="text-blue-600 dark:text-blue-400 hover:underline text-left">Edit details</button>
       </td>
     </tr>
   )
@@ -769,7 +769,7 @@ function StatusRow({ row, sending, locked, onSaveImprint }: {
       <td className="p-2">
         {row.coverUrl && <img src={row.coverUrl} alt="" className="h-10 w-auto rounded" />}
       </td>
-      <td className="p-2" colSpan={10}>
+      <td className="p-2" colSpan={5}>
         <span className="mr-3">{row.isbn13}</span>
         {row.created
           ? <span className="text-green-700 dark:text-green-400">Draft created</span>
