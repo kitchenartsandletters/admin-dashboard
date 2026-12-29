@@ -17,6 +17,8 @@
 - **Lookup results never overwrite a row that already has values.**
 - **The preview comes from the service**, built by the code that writes to Shopify. Don't rebuild the copy here.
 - **Interior images are off by default.** The switch covers the whole list; single images are switched off in the title's details.
+- **Only four product metafields are set: Author, Binding, Language and Publication Date** (Gil, 2026-12-29). They come from the title's own values, in the table and in its details. The store's other metafields are left empty.
+- **The table fits a laptop screen beside the sidebar** (about 900 px and up). Stack a new field in an existing column rather than adding one.
 - **Alt text is edited in the title's details.** The service writes the standard wording and returns it with the preview, so don't repeat it here. Only text staff changed is sent. Image size is also set in the service.
 - **Collections are picked by hand** (Gil, 2026-12-28). Only Preorder is automatic. Don't tick or suggest others. That was read as covering Signed Books too, so marking a title signed doesn't add it.
 - **New products get the supplier profile's exact name as the Shopify vendor** ("Simon and Schuster", not SSN), because reports match on it. Codes stay on older products. Typing a code or an imprint resolves to the profile with an active ordering account.
