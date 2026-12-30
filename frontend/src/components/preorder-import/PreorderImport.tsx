@@ -22,7 +22,7 @@ import { suggestVendor } from './suggestVendor'
 import { supplierFor, usePublisherSuppliers } from './usePublisherSuppliers'
 import {
   BINDINGS, FIELD_LABEL, LANGUAGES, cautions, chosenInteriors, createPayload, draftOf, guessSeasonTag, isEditable, mayHaveMoreImages,
-  mergeLookup, missingFields, needsImprint, newRow, parseIsbns, stepProblems,
+  mergeLookup, missingFields, needsImprint, needsStatusCheck, newRow, parseIsbns, stepProblems,
   type FieldKey, type ImportRow, type ParsedIsbns, type RowFields,
 } from './importRows'
 
@@ -370,6 +370,7 @@ export default function PreorderImport() {
   const noParent = selectable.filter(r => r.parentPublisher == null)
   const sizeless = needWeight ? selectable.filter(r => weights.unread.includes(r.isbn13)) : []
   const fewImages = selectable.filter(mayHaveMoreImages)
+  const unchecked = rows.filter(r => needsStatusCheck(r, Date.now()))
   const unsent = rows.filter(needsImprint)
   const pickingRows = selectable.filter(r => picking?.includes(r.isbn13))
 
@@ -453,6 +454,13 @@ export default function PreorderImport() {
               <button onClick={() => retry(rows.filter(unanswered).map(r => r.isbn13))}
                       className="text-blue-600 hover:underline">
                 Look up the remaining {rows.filter(unanswered).length}
+              </button>
+            )}
+            {!busy && unchecked.length > 0 && (
+              <button onClick={() => void lookup(unchecked.map(r => r.isbn13))} disabled={!!writing}
+                      className="text-blue-600 hover:underline disabled:opacity-40">
+                Check {unchecked.length} title{unchecked.length === 1 ? '' : 's'} for cancellations
+                {' '}(about {Math.ceil(unchecked.length * SECONDS_PER_LOOKUP / 60)} min)
               </button>
             )}
             {!busy && noParent.length > 0 && (
@@ -605,6 +613,12 @@ export default function PreorderImport() {
               Drafts aren't visible to customers. Each one sells when out of stock and gets the Preorder collection
               {seasonTag.trim() ? <> and the <strong>{seasonTag.trim()}</strong> tag.</> : '. No season tag is set.'}
             </p>
+            {ready.some(r => needsStatusCheck(r, Date.now())) && (
+              <p className="text-amber-600 dark:text-amber-400">
+                {ready.filter(r => needsStatusCheck(r, Date.now())).length} of these haven't been checked for
+                cancellation in the last day. To check first, cancel and click "Check titles for cancellations".
+              </p>
+            )}
             <ul className="divide-y dark:divide-gray-800">
               {ready.map(r => {
                 const notes = cautions(r, today)
@@ -841,7 +855,9 @@ function StatusRow({ row, sending, locked, onSaveImprint, onUpdateImages }: {
           ? <span className="text-green-700 dark:text-green-400">Draft created</span>
           : row.status === 'error'
             ? <span className="text-red-600 dark:text-red-400">Lookup failed: {row.error}</span>
-            : <span>{STATUS_TEXT[row.status]}</span>}
+            : row.status === 'cancelled'
+              ? <span className="text-red-600 dark:text-red-400">Cancelled by the publisher: {row.fields?.title ?? row.title}</span>
+              : <span>{STATUS_TEXT[row.status]}</span>}
         {links.map(p => (
           <a key={p.product_id} href={p.admin_url} target="_blank" rel="noopener noreferrer"
              className="ml-3 inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline">

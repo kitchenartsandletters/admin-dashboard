@@ -67,6 +67,10 @@ export interface ImportRow {
   interiorUrls: string[]
   /** False or missing on rows looked up when only five images were read. */
   allImages?: boolean
+  /** When Edelweiss last said whether the title is cancelled. Missing on older rows. */
+  checkedAt?: number
+  /** Only for cancelled titles that never got fields. */
+  title?: string
   otherContributors: string[]
   selected: boolean
   /** How sure the vendor suggestion is; null once staff have set it. */
@@ -143,14 +147,23 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
   return rows.map(row => {
     const r = byIsbn.get(row.isbn13)
     if (!r || row.created) return row
+    // Someone made this title elsewhere since it was looked up.
+    if (r.status === 'exists') return { ...row, status: 'exists', existing: r.existing, selected: false }
+    // A finished lookup says whether the publisher has cancelled the title.
+    const settled = r.status === 'found' || r.status === 'cancelled'
+    const status = settled && {
+      status: r.status, checkedAt: Date.now(),
+      ...(r.status === 'cancelled' && { selected: false }),
+    }
     if (row.fields) {
-      // Only the publisher and extra images are taken, so staff edits are safe.
+      // Only the status, the publisher and extra images are taken, so staff edits are safe.
       const d = r.draft
       if (!d) return row
       const more = d.interior_image_urls.filter(u => !row.interiorUrls.includes(u))
       const order = row.fields.imageOrder
       return {
         ...row,
+        ...status,
         ...(row.parentPublisher == null && d.parent_publisher != null
           && { publisher: d.publisher || row.publisher, parentPublisher: d.parent_publisher }),
         allImages: true,
@@ -161,10 +174,12 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
     const next: ImportRow = {
       ...row, status: r.status, error: r.error, warnings: r.warnings, existing: r.existing,
     }
+    if (r.status === 'cancelled') return { ...next, ...status, title: r.draft?.title, coverUrl: r.draft?.cover_image_url ?? '' }
     if (r.status !== 'found' || !r.draft) return next
     const d = r.draft
     return {
       ...next,
+      ...status,
       selected: true,
       publisher: d.publisher,
       parentPublisher: d.parent_publisher,
@@ -180,6 +195,13 @@ export function mergeLookup(rows: ImportRow[], results: LookupRow[]): ImportRow[
       },
     }
   })
+}
+
+const CHECK_AGAIN_MS = 24 * 60 * 60 * 1000
+
+/** Publishers cancel titles at any time, so an old answer isn't enough to create a draft on. */
+export function needsStatusCheck(row: ImportRow, now: number): boolean {
+  return (isEditable(row) || row.status === 'cancelled') && now - (row.checkedAt ?? 0) > CHECK_AGAIN_MS
 }
 
 /** The importer once stopped at five images, so a title with five may have more. */

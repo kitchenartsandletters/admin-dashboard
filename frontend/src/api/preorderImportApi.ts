@@ -31,7 +31,7 @@ export interface EdelweissDraft {
   other_contributors: string[]
 }
 
-export type LookupStatus = 'pending' | 'working' | 'found' | 'not_found' | 'exists' | 'error'
+export type LookupStatus = 'pending' | 'working' | 'found' | 'not_found' | 'exists' | 'cancelled' | 'error'
 
 export interface LookupRow {
   isbn13: string
