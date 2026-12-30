@@ -31,7 +31,7 @@ export interface EdelweissDraft {
   other_contributors: string[]
 }
 
-export type LookupStatus = 'pending' | 'working' | 'found' | 'not_found' | 'exists' | 'error'
+export type LookupStatus = 'pending' | 'working' | 'found' | 'not_found' | 'exists' | 'cancelled' | 'error'
 
 export interface LookupRow {
   isbn13: string
@@ -107,6 +107,26 @@ export interface WeightSuggestion {
 /** `unread`: titles whose size hasn't been read. Looking them up again reads it. */
 export interface Weights { suggestions: Record<string, WeightSuggestion>; unread: string[] }
 
+export interface DraftImages {
+  product_id: string
+  title: string
+  status: string
+  images: Array<{
+    id: string; alt: string; url: string | null; width: number | null; height: number | null
+    /** False when a person added the image or reworded its alt text. */
+    from_importer: boolean
+  }>
+  alt_text: { cover: string; interior: string }
+}
+
+export interface UpdateImagesRequest {
+  product_id: string
+  isbn13: string
+  cover_image_url: string
+  interior_image_urls: string[]
+  remove_media_ids: string[]
+}
+
 export interface Collection { id: string; title: string }
 
 export class ImportApiError extends Error {
@@ -144,7 +164,9 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 const post = <T,>(path: string, body: unknown) =>
   call<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
-export const startLookup   = (isbns: string[]) => post<LookupJob>('/lookup', { isbns })
+/** `readExisting` reads Edelweiss even for titles already in Shopify. */
+export const startLookup   = (isbns: string[], readExisting = false) =>
+  post<LookupJob>('/lookup', { isbns, read_existing: readExisting })
 export const fetchLookup   = (jobId: string) => call<LookupJob>(`/lookup/${jobId}`)
 export const cancelLookup  = (jobId: string) => call<{ ok: boolean }>(`/lookup/${jobId}`, { method: 'DELETE' })
 export const previewRow    = (body: PreviewRequest) => post<Preview>('/preview', body)
@@ -157,5 +179,8 @@ export async function fetchPublisher(isbn: string): Promise<{ publisher: string;
   return { publisher: body.record.publisher ?? '', parentPublisher: body.record.parent_publisher ?? '' }
 }
 export const fetchWeights  = (isbns: string[]) => post<Weights>('/weights', { isbns })
+export const fetchDraftImages = (productId: string) => call<DraftImages>(`/images/${productId.split('/').pop()}`)
+export const updateDraftImages = (body: UpdateImagesRequest) =>
+  post<{ ok: boolean; steps: CreateStep[] }>('/images', body)
 export const fetchCollections = () =>
   call<{ collections: Collection[] }>('/collections').then(r => r.collections)

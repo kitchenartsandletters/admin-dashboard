@@ -15,13 +15,14 @@ import {
 } from '../../api/preorderImportApi'
 import { findProfile, orderingProfile, useSupplierProfiles } from '../../hooks/useSupplierProfiles'
 import CollectionPicker from './CollectionPicker'
+import DraftImagesModal from './DraftImagesModal'
 import ImportRowModal from './ImportRowModal'
 import { saveImprint } from './saveImprint'
 import { suggestVendor } from './suggestVendor'
 import { supplierFor, usePublisherSuppliers } from './usePublisherSuppliers'
 import {
-  BINDINGS, FIELD_LABEL, LANGUAGES, cautions, chosenInteriors, createPayload, guessSeasonTag, isEditable, mayHaveMoreImages,
-  mergeLookup, missingFields, needsImprint, newRow, parseIsbns, stepProblems,
+  BINDINGS, FIELD_LABEL, LANGUAGES, cautions, chosenInteriors, createPayload, draftOf, guessSeasonTag, isEditable, mayHaveMoreImages,
+  mergeLookup, missingFields, needsImprint, needsStatusCheck, newRow, parseIsbns, stepProblems,
   type FieldKey, type ImportRow, type ParsedIsbns, type RowFields,
 } from './importRows'
 
@@ -71,6 +72,7 @@ export default function PreorderImport() {
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [openIsbn, setOpenIsbn] = useState<string | null>(null)
+  const [imagesIsbn, setImagesIsbn] = useState<string | null>(null)
   /** Titles whose collections are being picked. */
   const [picking, setPicking] = useState<string[] | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -361,11 +363,14 @@ export default function PreorderImport() {
   const failed = rows.filter(r => r.status === 'error' && !r.fields)
   const created = rows.filter(r => r.created).length
   const busy = !!jobId || starting
+  const imagesRow = rows.find(r => r.isbn13 === imagesIsbn)
+  const imagesDraft = imagesRow && draftOf(imagesRow)
   const open = rows.find(r => r.isbn13 === openIsbn && r.fields)
   const selectable = rows.filter(isEditable)
   const noParent = selectable.filter(r => r.parentPublisher == null)
   const sizeless = needWeight ? selectable.filter(r => weights.unread.includes(r.isbn13)) : []
   const fewImages = selectable.filter(mayHaveMoreImages)
+  const unchecked = rows.filter(r => needsStatusCheck(r, Date.now()))
   const unsent = rows.filter(needsImprint)
   const pickingRows = selectable.filter(r => picking?.includes(r.isbn13))
 
@@ -449,6 +454,13 @@ export default function PreorderImport() {
               <button onClick={() => retry(rows.filter(unanswered).map(r => r.isbn13))}
                       className="text-blue-600 hover:underline">
                 Look up the remaining {rows.filter(unanswered).length}
+              </button>
+            )}
+            {!busy && unchecked.length > 0 && (
+              <button onClick={() => void lookup(unchecked.map(r => r.isbn13))} disabled={!!writing}
+                      className="text-blue-600 hover:underline disabled:opacity-40">
+                Check {unchecked.length} title{unchecked.length === 1 ? '' : 's'} for cancellations
+                {' '}(about {Math.ceil(unchecked.length * SECONDS_PER_LOOKUP / 60)} min)
               </button>
             )}
             {!busy && noParent.length > 0 && (
@@ -538,7 +550,8 @@ export default function PreorderImport() {
                                  onCollections={() => setPicking([row.isbn13])}
                                  onOpen={() => setOpenIsbn(row.isbn13)} />
                   : <StatusRow key={row.isbn13} row={row} sending={sending.has(row.isbn13)}
-                               locked={!!writing || sending.size > 0} onSaveImprint={() => void sendImprint(row)} />)}
+                               locked={!!writing || sending.size > 0} onSaveImprint={() => void sendImprint(row)}
+                               onUpdateImages={() => setImagesIsbn(row.isbn13)} />)}
               </tbody>
             </table>
           </div>
@@ -550,6 +563,17 @@ export default function PreorderImport() {
                         collections={collections} collectionsError={collectionsError}
                         onChange={patch => patchFields(open.isbn13, patch)}
                         onClose={() => setOpenIsbn(null)} />
+      )}
+
+      {imagesRow && imagesDraft && (
+        <DraftImagesModal key={imagesRow.isbn13} row={imagesRow} {...imagesDraft}
+                          onClose={() => setImagesIsbn(null)}
+                          onDone={() => imagesRow.created && patchRow(imagesRow.isbn13, {
+                            created: {
+                              ...imagesRow.created,
+                              problems: imagesRow.created.problems.filter(p => !p.startsWith('Images not attached')),
+                            },
+                          })} />
       )}
 
       {picking && pickingRows.length > 0 && (
@@ -589,6 +613,12 @@ export default function PreorderImport() {
               Drafts aren't visible to customers. Each one sells when out of stock and gets the Preorder collection
               {seasonTag.trim() ? <> and the <strong>{seasonTag.trim()}</strong> tag.</> : '. No season tag is set.'}
             </p>
+            {ready.some(r => needsStatusCheck(r, Date.now())) && (
+              <p className="text-amber-600 dark:text-amber-400">
+                {ready.filter(r => needsStatusCheck(r, Date.now())).length} of these haven't been checked for
+                cancellation in the last day. To check first, cancel and click "Check titles for cancellations".
+              </p>
+            )}
             <ul className="divide-y dark:divide-gray-800">
               {ready.map(r => {
                 const notes = cautions(r, today)
@@ -807,8 +837,8 @@ const STATUS_TEXT: Partial<Record<ImportRow['status'], string>> = {
 }
 
 /** A title with nothing to edit: waiting, failed, already in Shopify, or created. */
-function StatusRow({ row, sending, locked, onSaveImprint }: {
-  row: ImportRow; sending: boolean; locked: boolean; onSaveImprint: () => void
+function StatusRow({ row, sending, locked, onSaveImprint, onUpdateImages }: {
+  row: ImportRow; sending: boolean; locked: boolean; onSaveImprint: () => void; onUpdateImages: () => void
 }) {
   const links = row.created?.adminUrl
     ? [{ product_id: 'created', title: row.fields?.title ?? row.isbn13, status: 'DRAFT', admin_url: row.created.adminUrl }]
@@ -825,13 +855,21 @@ function StatusRow({ row, sending, locked, onSaveImprint }: {
           ? <span className="text-green-700 dark:text-green-400">Draft created</span>
           : row.status === 'error'
             ? <span className="text-red-600 dark:text-red-400">Lookup failed: {row.error}</span>
-            : <span>{STATUS_TEXT[row.status]}</span>}
+            : row.status === 'cancelled'
+              ? <span className="text-red-600 dark:text-red-400">Cancelled by the publisher: {row.fields?.title ?? row.title}</span>
+              : <span>{STATUS_TEXT[row.status]}</span>}
         {links.map(p => (
           <a key={p.product_id} href={p.admin_url} target="_blank" rel="noopener noreferrer"
              className="ml-3 inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline">
             {p.title} ({p.status.toLowerCase()}) <ExternalLink className="w-3 h-3" />
           </a>
         ))}
+        {draftOf(row) && (
+          <button onClick={onUpdateImages} disabled={locked}
+                  className="ml-3 text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-40">
+            Update images
+          </button>
+        )}
         {row.created && row.created.problems.length > 0 && (
           <div className="text-xs text-amber-600 dark:text-amber-400">Fix in Shopify: {row.created.problems.join('. ')}</div>
         )}
