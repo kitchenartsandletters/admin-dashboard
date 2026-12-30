@@ -274,6 +274,18 @@ const STEP_PROBLEM: Record<string, string> = {
   inventoryItemUpdate: 'Weight not set',
   inventoryActivate: 'Not stocked at Kitchen Arts & Letters',
   productCreateMedia: 'Images not attached',
+  imagesReady: 'New images not loaded, so the old ones were kept',
+  undoNewImages: 'Some new images may still be on the draft',
+  productReorderMedia: 'Images not put in order',
+  productDeleteMedia: 'Old images not deleted',
+}
+
+/** The Shopify draft for a row, made here or found by its ISBN. */
+export function draftOf(row: ImportRow): { productId: string; adminUrl: string } | null {
+  const url = row.created?.adminUrl
+  if (url) return { productId: `gid://shopify/Product/${url.split('/').pop()}`, adminUrl: url }
+  const [p, another] = row.existing
+  return !row.created && p?.status === 'DRAFT' && !another ? { productId: p.product_id, adminUrl: p.admin_url } : null
 }
 
 /** A draft whose imprint supply-chain-service doesn't have yet. */
